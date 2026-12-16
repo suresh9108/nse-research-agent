@@ -16,11 +16,21 @@ HISTORICAL_CANDLE_URL = (
     "https://api.upstox.com/v3/historical-candle/{instrument_key}/days/1/{to_date}/{from_date}"
 )
 SOURCE_NAME = "upstox"
+SOURCE_LIVE = "upstox-live"
 FRESHNESS_DELAYED_REST = "delayed_rest"
+FRESHNESS_LIVE = "live"
+FRESHNESS_CLOSED_BAR = "closed_bar"
+FRESHNESS_STALE = "stale"
 INTERVAL_DAILY = "1d"
+INTERVAL_1M = "1m"
+INTERVAL_5M = "5m"
+INTERVAL_15M = "15m"
 CASH_SEGMENT = "NSE_EQ"
 CASH_SERIES = "EQ"
 CASH_EXCHANGE = "NSE"
+MARKET_FEED_AUTHORIZE_URL = (
+    "https://api.upstox.com/v3/feed/market-data-feed/authorize"
+)
 
 
 @dataclass(frozen=True)

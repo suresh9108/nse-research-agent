@@ -2,7 +2,7 @@
 
 Private personal NSE research and alert agent. **Alert-only.** This repository never places orders, never stores order credentials, and never talks to a broker order API.
 
-Step 1 is the data foundation. Step 2 is the universe funnel. Step 3 is strategies and the paper ledger:
+Step 1 is the data foundation. Step 2 is the universe funnel. Step 3 is strategies and the paper ledger. Step 4 is the host live monitor:
 
 - Official Upstox NSE instrument master ingest
 - Dated NSE cash snapshot (`EQ` series only)
@@ -17,9 +17,14 @@ Step 1 is the data foundation. Step 2 is the universe funnel. Step 3 is strategi
 - Paper fills, costs, outcome labels, and a ledger of every evaluation including NO TRADE
 - Replay of a stored session with a diff against the recomputed log
 - Local SQLite store
-- FastAPI health, status, funnel, ledger, and paper on localhost
+- FastAPI health, status, funnel, ledger, paper, feed, and scorecard on localhost
+- WebSocket monitor on the passer set plus open paper ideas, LTPC mode (`FEED@1.0.0`)
+- Closed 1m / 5m / 15m / daily candle build in IST. Forming bars are not strategy inputs
+- Stale-feed mute, reconnect, and incomplete-session marks
+- After-close evaluation of S1 and S2 on closed daily bars
+- Daily scorecard
 
-There is no permanent 50-name watchlist. Survivors can be a large set. Challengers stay silent. Phone alerts, Android, and the live WebSocket are later steps.
+There is no permanent 50-name watchlist. Survivors can be a large set. Challengers stay silent. Phone alerts and the Android app are later steps.
 
 This is research infrastructure, not investment advice.
 
@@ -53,13 +58,16 @@ python -m nse_research_agent offline-bootstrap
 python -m nse_research_agent run-pipeline --as-of 2026-12-15
 python -m nse_research_agent run-session --as-of 2026-12-15
 python -m nse_research_agent replay-session --from 2026-11-25 --through 2026-12-15
+python -m nse_research_agent monitor --offline --as-of 2026-12-15
+python -m nse_research_agent after-close --offline --as-of 2026-12-15
+python -m nse_research_agent scorecard
 python -m nse_research_agent status
 python -m nse_research_agent serve
 ```
 
-Then open `http://127.0.0.1:8000/health`, `http://127.0.0.1:8000/status`, `http://127.0.0.1:8000/universe/pipeline/latest`, `http://127.0.0.1:8000/ledger/latest`, and `http://127.0.0.1:8000/paper/latest`.
+Then open `http://127.0.0.1:8000/health`, `http://127.0.0.1:8000/status`, `http://127.0.0.1:8000/universe/pipeline/latest`, `http://127.0.0.1:8000/ledger/latest`, `http://127.0.0.1:8000/paper/latest`, `http://127.0.0.1:8000/feed/latest`, and `http://127.0.0.1:8000/scorecard/latest`.
 
-Offline commands use committed fixtures. They do not call Upstox. `offline-bootstrap` loads the fixture cash list, fixture daily history, then dry-runs the funnel as of 2026-12-15. `run-session` evaluates passers. `replay-session` walks a stored window and diffs a recompute.
+Offline commands use committed fixtures or a simulated LTPC tape. They do not call Upstox. `offline-bootstrap` loads the fixture cash list, fixture daily history, then dry-runs the funnel as of 2026-12-15. `run-session` evaluates passers. `replay-session` walks a stored window and diffs a recompute. `monitor --offline` replays simulated ticks for the passer set and builds closed candles. `after-close` marks the session complete or incomplete and writes the daily scorecard.
 
 Starting filter defaults, frozen as version `1.0.0`:
 
@@ -117,7 +125,11 @@ These fail clearly unless `UPSTOX_ACCESS_TOKEN` or `UPSTOX_TOKEN_FILE` is set:
 ```powershell
 python -m nse_research_agent ingest-instruments --live
 python -m nse_research_agent download-history --live
+python -m nse_research_agent monitor --live
+python -m nse_research_agent after-close --live --as-of 2026-12-15
 ```
+
+The live monitor authorizes one Upstox Market Data Feed V3 socket, subscribes the passer set in LTPC, reconnects with a fresh authorize URL, and rebuilds closed IST candles. It does not subscribe the full cash list. REST history stays labeled `delayed_rest`. A stale symbol or a down socket mutes live-looking alerts. Host sleep, a dead socket, or a silent subscribed name marks the session incomplete. Incomplete sessions are operations failures and are not scored as strategy skill.
 
 Instrument ingest downloads the official Upstox beginning-of-day file:
 
@@ -156,6 +168,8 @@ Binds to `127.0.0.1:8000` by default. Endpoints:
 - `GET /universe/pipeline/latest`
 - `GET /ledger/latest`
 - `GET /paper/latest`
+- `GET /feed/latest`
+- `GET /scorecard/latest`
 
 There is no order endpoint.
 

@@ -48,6 +48,10 @@ def test_live_cli_fails_without_token(data_dir: Path, capsys: pytest.CaptureFixt
     history_captured = capsys.readouterr()
     assert history_code == 2
     assert "UPSTOX_ACCESS_TOKEN" in history_captured.err
+    monitor_code = main(["monitor", "--live"])
+    monitor_captured = capsys.readouterr()
+    assert monitor_code == 2
+    assert "UPSTOX_ACCESS_TOKEN" in monitor_captured.err
     pipeline_code = main(["run-pipeline"])
     pipeline_captured = capsys.readouterr()
     assert pipeline_code == 1

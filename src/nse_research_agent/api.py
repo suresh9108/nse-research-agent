@@ -13,7 +13,7 @@ def create_app(store: Store | None = None) -> FastAPI:
     app = FastAPI(
         title="NSE Research Agent",
         description="Private universe funnel and paper ledger. Alert-only. No order placement.",
-        version="0.3.0",
+        version="0.4.0",
     )
 
     @app.get("/health")
@@ -126,6 +126,51 @@ def create_app(store: Store | None = None) -> FastAPI:
             "label": "paper-only",
             "orders": "disabled",
         }
+
+    @app.get("/feed/latest")
+    def feed_latest() -> dict:
+        live = db.latest_live_session()
+        if live is None:
+            return {
+                "live_session": None,
+                "message": "No live monitor session stored yet.",
+                "orders": "disabled",
+            }
+        health = db.symbol_health(live["session_date"])
+        return {
+            "session_date": live["session_date"],
+            "status": live["status"],
+            "feed_mode": live["feed_mode"],
+            "subscribe_mode": live["subscribe_mode"],
+            "subscribed_count": live["subscribed_count"],
+            "reconnects": live["reconnects"],
+            "stale_symbol_count": live["stale_symbol_count"],
+            "host_sleep": live["host_sleep"],
+            "incomplete_reasons": live["incomplete_reasons"],
+            "last_tick_at": live["last_tick_at"],
+            "symbols": [
+                {
+                    "symbol": row["trading_symbol"],
+                    "stale": row["stale"],
+                    "unhealthy": row["unhealthy"],
+                    "last_tick_at": row["last_tick_at"],
+                    "freshness": "stale" if row["stale"] else ("live" if live["feed_mode"] == "live" else "simulated"),
+                }
+                for row in health
+            ],
+            "freshness_note": "REST is never labeled live. Simulated ticks are not a broker feed.",
+            "orders": "disabled",
+            "phone_alerts": "deferred",
+        }
+
+    @app.get("/scorecard/latest")
+    def scorecard_latest() -> dict:
+        row = db.latest_scorecard()
+        if row is None:
+            return {"scorecard": None, "message": "No daily scorecard stored yet.", "orders": "disabled"}
+        payload = dict(row["payload"])
+        payload["orders"] = "disabled"
+        return payload
 
     return app
 

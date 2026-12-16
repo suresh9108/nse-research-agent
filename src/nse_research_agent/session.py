@@ -81,6 +81,7 @@ def resolve_open_ideas(
     model: CostModel = COST_MODEL,
     persist: bool = True,
     ideas: list[dict[str, Any]] | None = None,
+    session_incomplete: bool = False,
 ) -> list[dict[str, Any]]:
     working = ideas if ideas is not None else store.open_paper_ideas()
     updated: list[dict[str, Any]] = []
@@ -89,7 +90,7 @@ def resolve_open_ideas(
             updated.append(idea)
             continue
         bars = store.candles_for(idea["instrument_key"], INTERVAL_DAILY)
-        incomplete = _has_gap_on(store, idea["instrument_key"], session)
+        incomplete = session_incomplete or _has_gap_on(store, idea["instrument_key"], session)
         advanced = advance_idea(
             dict(idea),
             bars,

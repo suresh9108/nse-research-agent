@@ -190,6 +190,54 @@ CREATE TABLE IF NOT EXISTS paper_ideas (
     payload TEXT NOT NULL,
     FOREIGN KEY (evaluation_id) REFERENCES evaluations(evaluation_id)
 );
+
+CREATE TABLE IF NOT EXISTS live_sessions (
+    session_date TEXT PRIMARY KEY,
+    status TEXT NOT NULL,
+    feed_mode TEXT NOT NULL,
+    subscribe_mode TEXT NOT NULL,
+    subscribed_count INTEGER NOT NULL,
+    reconnects INTEGER NOT NULL,
+    stale_symbol_count INTEGER NOT NULL,
+    host_sleep INTEGER NOT NULL,
+    started_at TEXT,
+    finished_at TEXT,
+    last_tick_at TEXT,
+    last_heartbeat_at TEXT,
+    incomplete_reasons TEXT NOT NULL,
+    detail TEXT
+);
+
+CREATE TABLE IF NOT EXISTS feed_symbol_health (
+    session_date TEXT NOT NULL,
+    instrument_key TEXT NOT NULL,
+    trading_symbol TEXT,
+    last_tick_at TEXT,
+    last_price REAL,
+    tick_count INTEGER NOT NULL,
+    stale INTEGER NOT NULL,
+    unhealthy INTEGER NOT NULL,
+    reason TEXT,
+    PRIMARY KEY (session_date, instrument_key)
+);
+
+CREATE TABLE IF NOT EXISTS feed_incidents (
+    incident_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_date TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    instrument_key TEXT,
+    detail TEXT,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS daily_scorecards (
+    scorecard_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    as_of_session TEXT NOT NULL,
+    session_status TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    path TEXT,
+    created_at TEXT NOT NULL
+);
 """
 
 
@@ -436,7 +484,16 @@ class Store:
                 """,
                 (instrument_key, interval),
             ).fetchall()
-            return [dict(row) for row in rows]
+            parsed = [dict(row) for row in rows]
+            if interval != "1d":
+                return parsed
+            chosen: dict[str, dict[str, Any]] = {}
+            for row in parsed:
+                key = str(row["bar_start"])[:10]
+                current = chosen.get(key)
+                if current is None or _daily_source_rank(row) < _daily_source_rank(current):
+                    chosen[key] = row
+            return [chosen[key] for key in sorted(chosen)]
 
     def history_summary(self) -> dict[str, Any]:
         with self.session() as conn:
@@ -446,8 +503,12 @@ class Store:
             complete = conn.execute(
                 "SELECT COUNT(*) AS n FROM history_freshness WHERE complete = 1"
             ).fetchone()["n"]
-            gaps = conn.execute("SELECT COUNT(*) AS n FROM candle_gaps").fetchone()["n"]
-            bars = conn.execute("SELECT COUNT(*) AS n FROM candles").fetchone()["n"]
+            gaps = conn.execute(
+                "SELECT COUNT(*) AS n FROM candle_gaps WHERE interval = '1d'"
+            ).fetchone()["n"]
+            bars = conn.execute(
+                "SELECT COUNT(*) AS n FROM candles WHERE interval = '1d'"
+            ).fetchone()["n"]
             latest = conn.execute(
                 "SELECT MAX(as_of) AS as_of FROM history_freshness"
             ).fetchone()["as_of"]
@@ -805,18 +866,229 @@ class Store:
                 "counts": strategy_run["counts"],
                 "created_at": strategy_run["created_at"],
             }
+        live_session = self.latest_live_session()
+        scorecard = self.latest_scorecard()
         return {
             "instrument_count": self.instrument_count(),
             "snapshot": snapshot,
             "history": history_public,
             "pipeline": pipeline_public,
             "strategy_run": strategy_public,
+            "live_session": live_session,
+            "scorecard": scorecard,
             "last_instrument_run": self.latest_run("instruments"),
             "last_history_run": self.latest_run("history"),
             "last_pipeline_run": self.latest_run("pipeline"),
             "last_strategy_run": self.latest_run("strategy"),
+            "last_monitor_run": self.latest_run("monitor"),
+            "last_after_close_run": self.latest_run("after_close"),
         }
+
+    def upsert_live_session(self, row: dict[str, Any]) -> None:
+        with self.session() as conn:
+            conn.execute(
+                """
+                INSERT INTO live_sessions (
+                    session_date, status, feed_mode, subscribe_mode, subscribed_count,
+                    reconnects, stale_symbol_count, host_sleep, started_at, finished_at,
+                    last_tick_at, last_heartbeat_at, incomplete_reasons, detail
+                ) VALUES (
+                    :session_date, :status, :feed_mode, :subscribe_mode, :subscribed_count,
+                    :reconnects, :stale_symbol_count, :host_sleep, :started_at, :finished_at,
+                    :last_tick_at, :last_heartbeat_at, :incomplete_reasons, :detail
+                )
+                ON CONFLICT(session_date) DO UPDATE SET
+                    status = excluded.status,
+                    feed_mode = excluded.feed_mode,
+                    subscribe_mode = excluded.subscribe_mode,
+                    subscribed_count = excluded.subscribed_count,
+                    reconnects = excluded.reconnects,
+                    stale_symbol_count = excluded.stale_symbol_count,
+                    host_sleep = excluded.host_sleep,
+                    started_at = excluded.started_at,
+                    finished_at = excluded.finished_at,
+                    last_tick_at = excluded.last_tick_at,
+                    last_heartbeat_at = excluded.last_heartbeat_at,
+                    incomplete_reasons = excluded.incomplete_reasons,
+                    detail = excluded.detail
+                """,
+                {
+                    **row,
+                    "incomplete_reasons": json.dumps(row.get("incomplete_reasons") or [], sort_keys=True)
+                    if not isinstance(row.get("incomplete_reasons"), str)
+                    else row.get("incomplete_reasons"),
+                    "detail": json.dumps(row.get("detail") or {}, sort_keys=True)
+                    if not isinstance(row.get("detail"), str)
+                    else row.get("detail"),
+                    "host_sleep": 1 if row.get("host_sleep") else 0,
+                },
+            )
+
+    def live_session(self, session_date: str) -> dict[str, Any] | None:
+        with self.session() as conn:
+            row = conn.execute(
+                "SELECT * FROM live_sessions WHERE session_date = ?",
+                (session_date,),
+            ).fetchone()
+            return self._parse_live_session(row) if row else None
+
+    def latest_live_session(self) -> dict[str, Any] | None:
+        with self.session() as conn:
+            row = conn.execute(
+                "SELECT * FROM live_sessions ORDER BY session_date DESC LIMIT 1"
+            ).fetchone()
+            return self._parse_live_session(row) if row else None
+
+    def _parse_live_session(self, row: sqlite3.Row) -> dict[str, Any]:
+        item = dict(row)
+        item["incomplete_reasons"] = json.loads(item.get("incomplete_reasons") or "[]")
+        item["detail"] = json.loads(item.get("detail") or "{}")
+        item["host_sleep"] = bool(item.get("host_sleep"))
+        return item
+
+    def replace_symbol_health(self, session_date: str, rows: list[dict[str, Any]]) -> None:
+        with self.session() as conn:
+            conn.execute("DELETE FROM feed_symbol_health WHERE session_date = ?", (session_date,))
+            if rows:
+                conn.executemany(
+                    """
+                    INSERT INTO feed_symbol_health (
+                        session_date, instrument_key, trading_symbol, last_tick_at, last_price,
+                        tick_count, stale, unhealthy, reason
+                    ) VALUES (
+                        :session_date, :instrument_key, :trading_symbol, :last_tick_at, :last_price,
+                        :tick_count, :stale, :unhealthy, :reason
+                    )
+                    """,
+                    [
+                        {
+                            **row,
+                            "session_date": session_date,
+                            "stale": 1 if row.get("stale") else 0,
+                            "unhealthy": 1 if row.get("unhealthy") else 0,
+                        }
+                        for row in rows
+                    ],
+                )
+
+    def symbol_health(self, session_date: str) -> list[dict[str, Any]]:
+        with self.session() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM feed_symbol_health
+                WHERE session_date = ?
+                ORDER BY trading_symbol
+                """,
+                (session_date,),
+            ).fetchall()
+            parsed = []
+            for row in rows:
+                item = dict(row)
+                item["stale"] = bool(item["stale"])
+                item["unhealthy"] = bool(item["unhealthy"])
+                parsed.append(item)
+            return parsed
+
+    def insert_incident(self, row: dict[str, Any]) -> None:
+        with self.session() as conn:
+            conn.execute(
+                """
+                INSERT INTO feed_incidents (session_date, kind, instrument_key, detail, created_at)
+                VALUES (:session_date, :kind, :instrument_key, :detail, :created_at)
+                """,
+                row,
+            )
+
+    def incidents_for(self, session_date: str) -> list[dict[str, Any]]:
+        with self.session() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM feed_incidents
+                WHERE session_date = ?
+                ORDER BY incident_id
+                """,
+                (session_date,),
+            ).fetchall()
+            return [dict(row) for row in rows]
+
+    def insert_scorecard(self, row: dict[str, Any]) -> int:
+        with self.session() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO daily_scorecards (as_of_session, session_status, payload, path, created_at)
+                VALUES (:as_of_session, :session_status, :payload, :path, :created_at)
+                """,
+                {
+                    **row,
+                    "payload": json.dumps(row.get("payload") or {}, sort_keys=True)
+                    if not isinstance(row.get("payload"), str)
+                    else row.get("payload"),
+                },
+            )
+            return int(cur.lastrowid)
+
+    def latest_scorecard(self) -> dict[str, Any] | None:
+        with self.session() as conn:
+            row = conn.execute(
+                "SELECT * FROM daily_scorecards ORDER BY scorecard_id DESC LIMIT 1"
+            ).fetchone()
+            if row is None:
+                return None
+            item = dict(row)
+            item["payload"] = json.loads(item.get("payload") or "{}")
+            return item
+
+    def scorecard_for(self, session_date: str) -> dict[str, Any] | None:
+        with self.session() as conn:
+            row = conn.execute(
+                """
+                SELECT * FROM daily_scorecards
+                WHERE as_of_session = ?
+                ORDER BY scorecard_id DESC LIMIT 1
+                """,
+                (session_date,),
+            ).fetchone()
+            if row is None:
+                return None
+            item = dict(row)
+            item["payload"] = json.loads(item.get("payload") or "{}")
+            return item
+
+    def append_gaps(self, rows: list[dict[str, Any]]) -> None:
+        if not rows:
+            return
+        with self.session() as conn:
+            conn.executemany(
+                """
+                INSERT INTO candle_gaps (instrument_key, interval, missing_date, reason, marked_at)
+                VALUES (:instrument_key, :interval, :missing_date, :reason, :marked_at)
+                ON CONFLICT(instrument_key, interval, missing_date) DO UPDATE SET
+                    reason = excluded.reason,
+                    marked_at = excluded.marked_at
+                """,
+                rows,
+            )
+
+    def candles_for_session(self, instrument_key: str, interval: str, session_date: str) -> list[dict[str, Any]]:
+        with self.session() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM candles
+                WHERE instrument_key = ? AND interval = ? AND bar_start LIKE ?
+                ORDER BY bar_start
+                """,
+                (instrument_key, interval, f"{session_date}%"),
+            ).fetchall()
+            return [dict(row) for row in rows]
 
 
 def json_detail(payload: dict[str, Any]) -> str:
     return json.dumps(payload, sort_keys=True)
+
+
+def _daily_source_rank(row: dict[str, Any]) -> int:
+    source = str(row.get("source") or "")
+    freshness = str(row.get("freshness") or "")
+    if source == "upstox" or freshness == "delayed_rest":
+        return 0
+    return 1

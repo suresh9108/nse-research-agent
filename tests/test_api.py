@@ -36,6 +36,12 @@ def test_status_after_offline_bootstrap(store: Store, data_dir) -> None:
     assert pipeline["orders"] == "disabled"
     paths = [route.path for route in client.app.routes]
     assert not any("order" in path for path in paths)
+    assert "/feed/latest" in paths
+    assert "/scorecard/latest" in paths
+    feed = client.get("/feed/latest").json()
+    assert feed["live_session"] is None
+    scorecard = client.get("/scorecard/latest").json()
+    assert scorecard["scorecard"] is None
     ledger = client.get("/ledger/latest").json()
     assert ledger["strategy_run"] is None
     paper = client.get("/paper/latest").json()

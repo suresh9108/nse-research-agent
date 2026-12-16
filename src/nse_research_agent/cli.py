@@ -4,7 +4,7 @@ import argparse
 import json
 import os
 import sys
-from datetime import date
+from datetime import date, datetime
 
 import uvicorn
 
@@ -18,6 +18,16 @@ from nse_research_agent.history import (
 from nse_research_agent.instruments import ingest_instruments
 from nse_research_agent.pipeline import PipelineError, run_pipeline
 from nse_research_agent.redact import redact_text
+from nse_research_agent.clock import IST
+from nse_research_agent.feed import FeedError, SimulatedFeed, live_feed
+from nse_research_agent.monitor import (
+    MonitorError,
+    last_closes,
+    run_monitor,
+    subscribe_universe,
+    synthetic_session_events,
+)
+from nse_research_agent.scorecard import ScorecardError, run_after_close
 from nse_research_agent.session import SessionError, replay_window, run_session
 from nse_research_agent.store import Store
 from nse_research_agent.token import TokenError, require_live_token, token_configured
@@ -168,6 +178,90 @@ def cmd_replay(args: argparse.Namespace) -> int:
     return 0 if result.get("diff_empty") else 1
 
 
+def cmd_monitor(args: argparse.Namespace) -> int:
+    settings = load_settings()
+    store = Store(settings.db_path)
+    feed = None
+    try:
+        as_of = date.fromisoformat(args.as_of) if args.as_of else None
+        if args.live:
+            require_live_token()
+            if store.latest_pipeline() is None:
+                raise MonitorError("No universe pipeline run is stored. Run the funnel before the live monitor.")
+            members = subscribe_universe(store)
+            feed = live_feed(settings, [row["instrument_key"] for row in members])
+            result = run_monitor(store, settings, feed, as_of=as_of)
+        else:
+            if store.latest_pipeline() is None:
+                from nse_research_agent.pipeline import run_pipeline
+
+                run_pipeline(store, settings, as_of=as_of)
+            members = subscribe_universe(store)
+            session = as_of or date.fromisoformat(store.latest_pipeline()["as_of_session"])
+            prices = last_closes(store, members, session)
+            until = None
+            if args.until:
+                hour, minute = (int(part) for part in args.until.split(":")[:2])
+                until = datetime(session.year, session.month, session.day, hour, minute, tzinfo=IST)
+            events = synthetic_session_events(members, session, prices, until=until)
+            feed = SimulatedFeed(events)
+            result = run_monitor(store, settings, feed, as_of=session, until=until)
+    except TokenError as exc:
+        return _fail(str(exc))
+    except (MonitorError, FeedError) as exc:
+        return _fail(str(exc), 1)
+    except Exception as exc:
+        return _fail(f"Live monitor failed: {type(exc).__name__}: {exc}", 1)
+    finally:
+        close = getattr(feed, "close", None)
+        if callable(close):
+            close()
+    slim = {key: result[key] for key in result if key != "subscribed"}
+    slim["subscribed_count"] = len(result.get("subscribed") or [])
+    _print(slim)
+    return 0
+
+
+def cmd_after_close(args: argparse.Namespace) -> int:
+    settings = load_settings()
+    store = Store(settings.db_path)
+    try:
+        if args.live:
+            require_live_token()
+        as_of = date.fromisoformat(args.as_of) if args.as_of else None
+        if as_of is None:
+            pipeline = store.latest_pipeline()
+            live = store.latest_live_session()
+            if live:
+                as_of = date.fromisoformat(live["session_date"])
+            elif pipeline:
+                as_of = date.fromisoformat(pipeline["as_of_session"])
+            else:
+                return _fail("No session date is available for after-close evaluation.", 1)
+        result = run_after_close(store, settings, as_of=as_of)
+    except TokenError as exc:
+        return _fail(str(exc))
+    except (PipelineError, SessionError, ScorecardError, MonitorError) as exc:
+        return _fail(str(exc), 1)
+    except Exception as exc:
+        return _fail(f"After-close evaluation failed: {type(exc).__name__}: {exc}", 1)
+    _print(result)
+    return 0
+
+
+def cmd_scorecard(args: argparse.Namespace) -> int:
+    settings = load_settings()
+    store = Store(settings.db_path)
+    if args.as_of:
+        row = store.scorecard_for(args.as_of)
+    else:
+        row = store.latest_scorecard()
+    if row is None:
+        return _fail("No daily scorecard stored yet.", 1)
+    _print(row["payload"])
+    return 0
+
+
 def cmd_status(_: argparse.Namespace) -> int:
     settings = load_settings()
     store = Store(settings.db_path)
@@ -192,7 +286,7 @@ def cmd_serve(_: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="nse-agent",
-        description="Private NSE research agent. Universe funnel and paper ledger. No order placement.",
+        description="Private NSE research agent. Universe funnel, live monitor, and paper ledger. No order placement.",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -250,6 +344,31 @@ def build_parser() -> argparse.ArgumentParser:
     replay.add_argument("--from", dest="start", required=True, help="First session YYYY-MM-DD.")
     replay.add_argument("--through", help="Last session YYYY-MM-DD. Defaults to --from.")
     replay.set_defaults(func=cmd_replay)
+
+    monitor = sub.add_parser(
+        "monitor",
+        help="Watch the passer set. Simulated feed needs no token. Live mode needs a host token.",
+    )
+    monitor_mode = monitor.add_mutually_exclusive_group(required=True)
+    monitor_mode.add_argument("--live", action="store_true")
+    monitor_mode.add_argument("--offline", action="store_true", help="Simulated LTPC ticks. No token required.")
+    monitor.add_argument("--as-of", help="Session date YYYY-MM-DD.")
+    monitor.add_argument("--until", help="Optional HH:MM IST end for a simulated run.")
+    monitor.set_defaults(func=cmd_monitor)
+
+    after_close = sub.add_parser(
+        "after-close",
+        help="Mark the session, evaluate closed daily bars, and write the daily scorecard.",
+    )
+    after_mode = after_close.add_mutually_exclusive_group(required=True)
+    after_mode.add_argument("--offline", action="store_true")
+    after_mode.add_argument("--live", action="store_true", help="Requires a host token. Does not place orders.")
+    after_close.add_argument("--as-of", help="Closed session date YYYY-MM-DD.")
+    after_close.set_defaults(func=cmd_after_close)
+
+    scorecard = sub.add_parser("scorecard", help="Print the latest daily scorecard.")
+    scorecard.add_argument("--as-of", help="Session date YYYY-MM-DD.")
+    scorecard.set_defaults(func=cmd_scorecard)
 
     status = sub.add_parser("status", help="Show stored snapshot, history freshness, funnel counts, and ledger.")
     status.set_defaults(func=cmd_status)
