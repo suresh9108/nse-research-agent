@@ -1,0 +1,48 @@
+{
+  "source": "NSE capital-market circulars CMTR/65587 (2025) and CMTR/71775 (2026)",
+  "coverage_years": [2025, 2026],
+  "notes": "Expected daily sessions are weekdays that are not listed holidays, plus listed special sessions. Years outside coverage treat weekdays as sessions and do not invent holidays.",
+  "holidays": [
+    {"date": "2025-02-26", "name": "Mahashivratri"},
+    {"date": "2025-03-14", "name": "Holi"},
+    {"date": "2025-03-31", "name": "Id-Ul-Fitr"},
+    {"date": "2025-04-10", "name": "Shri Mahavir Jayanti"},
+    {"date": "2025-04-14", "name": "Dr. Baba Saheb Ambedkar Jayanti"},
+    {"date": "2025-04-18", "name": "Good Friday"},
+    {"date": "2025-05-01", "name": "Maharashtra Day"},
+    {"date": "2025-08-15", "name": "Independence Day"},
+    {"date": "2025-08-27", "name": "Ganesh Chaturthi"},
+    {"date": "2025-10-02", "name": "Mahatma Gandhi Jayanti/Dussehra"},
+    {"date": "2025-10-21", "name": "Diwali Laxmi Pujan"},
+    {"date": "2025-10-22", "name": "Diwali-Balipratipada"},
+    {"date": "2025-11-05", "name": "Prakash Gurpurb Sri Guru Nanak Dev"},
+    {"date": "2025-12-25", "name": "Christmas"},
+    {"date": "2026-01-26", "name": "Republic Day"},
+    {"date": "2026-03-03", "name": "Holi"},
+    {"date": "2026-03-26", "name": "Shri Ram Navami"},
+    {"date": "2026-03-31", "name": "Shri Mahavir Jayanti"},
+    {"date": "2026-04-03", "name": "Good Friday"},
+    {"date": "2026-04-14", "name": "Dr. Baba Saheb Ambedkar Jayanti"},
+    {"date": "2026-05-01", "name": "Maharashtra Day"},
+    {"date": "2026-05-28", "name": "Bakri Id"},
+    {"date": "2026-06-26", "name": "Muharram"},
+    {"date": "2026-09-14", "name": "Ganesh Chaturthi"},
+    {"date": "2026-10-02", "name": "Mahatma Gandhi Jayanti"},
+    {"date": "2026-10-20", "name": "Dussehra"},
+    {"date": "2026-11-10", "name": "Diwali-Balipratipada"},
+    {"date": "2026-11-24", "name": "Prakash Gurpurb Sri Guru Nanak Dev"},
+    {"date": "2026-12-25", "name": "Christmas"}
+  ],
+  "special_sessions": [
+    {
+      "date": "2025-10-21",
+      "name": "Muhurat trading",
+      "note": "Listed holiday with a special session. A vendor bar on this date is kept."
+    },
+    {
+      "date": "2026-11-08",
+      "name": "Muhurat trading",
+      "note": "Sunday special session. A vendor bar on this date is kept."
+    }
+  ]
+}

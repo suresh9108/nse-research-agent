@@ -1,0 +1,170 @@
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from datetime import date
+
+import uvicorn
+
+from nse_research_agent.api import create_app
+from nse_research_agent.config import load_settings
+from nse_research_agent.history import (
+    FixtureCandleClient,
+    download_history,
+    live_history_client,
+)
+from nse_research_agent.instruments import ingest_instruments
+from nse_research_agent.redact import redact_text
+from nse_research_agent.store import Store
+from nse_research_agent.token import TokenError, require_live_token, token_configured
+
+
+def _print(payload: dict) -> None:
+    text = json.dumps(payload, indent=2, sort_keys=True)
+    sys.stdout.write(redact_text(text, _secrets()) + "\n")
+
+
+def _secrets() -> list[str]:
+    secrets: list[str] = []
+    env_token = os.environ.get("UPSTOX_ACCESS_TOKEN", "").strip()
+    if env_token:
+        secrets.append(env_token)
+    try:
+        loaded = require_live_token()
+        if loaded not in secrets:
+            secrets.append(loaded)
+    except TokenError:
+        pass
+    return secrets
+
+
+def _fail(message: str, code: int = 2) -> int:
+    sys.stderr.write(redact_text(message, _secrets()).rstrip() + "\n")
+    return code
+
+
+def cmd_ingest(args: argparse.Namespace) -> int:
+    settings = load_settings()
+    store = Store(settings.db_path)
+    try:
+        if args.live:
+            require_live_token()
+            result = ingest_instruments(store, settings, live=True)
+        else:
+            result = ingest_instruments(store, settings, live=False)
+    except TokenError as exc:
+        return _fail(str(exc))
+    except Exception as exc:
+        return _fail(f"Instrument ingest failed: {type(exc).__name__}: {exc}", 1)
+    _print(result)
+    return 0
+
+
+def cmd_history(args: argparse.Namespace) -> int:
+    settings = load_settings()
+    store = Store(settings.db_path)
+    client = None
+    try:
+        from_date = date.fromisoformat(args.from_date) if args.from_date else None
+        to_date = date.fromisoformat(args.to_date) if args.to_date else None
+        if args.live:
+            require_live_token()
+            client = live_history_client(settings)
+            result = download_history(
+                store, settings, client, live=True, from_date=from_date, to_date=to_date
+            )
+        else:
+            fixture = settings.fixture_dir / "daily_history.json"
+            client = FixtureCandleClient(fixture)
+            result = download_history(
+                store, settings, client, live=False, from_date=from_date, to_date=to_date
+            )
+    except TokenError as exc:
+        return _fail(str(exc))
+    except Exception as exc:
+        return _fail(f"History download failed: {type(exc).__name__}: {exc}", 1)
+    finally:
+        close = getattr(client, "close", None)
+        if callable(close):
+            close()
+    _print(result)
+    return 0
+
+
+def cmd_offline_bootstrap(args: argparse.Namespace) -> int:
+    settings = load_settings()
+    store = Store(settings.db_path)
+    ingest = ingest_instruments(store, settings, live=False)
+    history = download_history(
+        store,
+        settings,
+        FixtureCandleClient(settings.fixture_dir / "daily_history.json"),
+        live=False,
+        from_date=date.fromisoformat(args.from_date) if args.from_date else None,
+        to_date=date.fromisoformat(args.to_date) if args.to_date else None,
+    )
+    _print({"ingest": ingest, "history": history, "mode": "offline"})
+    return 0
+
+
+def cmd_status(_: argparse.Namespace) -> int:
+    settings = load_settings()
+    store = Store(settings.db_path)
+    payload = store.dump_status()
+    payload["token_configured"] = token_configured()
+    payload["orders"] = "disabled"
+    _print(payload)
+    return 0
+
+
+def cmd_serve(_: argparse.Namespace) -> int:
+    settings = load_settings()
+    uvicorn.run(
+        create_app(Store(settings.db_path)),
+        host=settings.bind_host,
+        port=settings.bind_port,
+        log_level="info",
+    )
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="nse-agent",
+        description="Private NSE research data foundation. No order placement.",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    ingest = sub.add_parser("ingest-instruments", help="Load the NSE instrument master and write a dated cash snapshot.")
+    mode = ingest.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--live", action="store_true", help="Download the official Upstox NSE instrument file.")
+    mode.add_argument("--offline", action="store_true", help="Use committed fixtures. No token required.")
+    ingest.set_defaults(func=cmd_ingest)
+
+    history = sub.add_parser("download-history", help="Download daily candles for the latest cash snapshot.")
+    history_mode = history.add_mutually_exclusive_group(required=True)
+    history_mode.add_argument("--live", action="store_true")
+    history_mode.add_argument("--offline", action="store_true")
+    history.add_argument("--from-date")
+    history.add_argument("--to-date")
+    history.set_defaults(func=cmd_history)
+
+    bootstrap = sub.add_parser("offline-bootstrap", help="Fixture ingest plus fixture history. No token required.")
+    bootstrap.add_argument("--from-date", default="2026-09-01")
+    bootstrap.add_argument("--to-date", default="2026-12-15")
+    bootstrap.set_defaults(func=cmd_offline_bootstrap)
+
+    status = sub.add_parser("status", help="Show stored snapshot and history freshness.")
+    status.set_defaults(func=cmd_status)
+
+    serve = sub.add_parser("serve", help="Run the private FastAPI on localhost.")
+    serve.set_defaults(func=cmd_serve)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    return int(args.func(args))

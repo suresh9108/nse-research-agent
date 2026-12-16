@@ -1,3 +1,141 @@
-# New repo
+# NSE research agent
 
-This repo was created by a Cursor cloud agent.
+Private personal NSE research and alert agent. **Alert-only.** This repository never places orders, never stores order credentials, and never talks to a broker order API.
+
+Step 1 is the data foundation:
+
+- Official Upstox NSE instrument master ingest
+- Dated NSE cash snapshot (`EQ` series only)
+- Daily history download with rate-limit spacing
+- Gap marks (missing bars are recorded, never invented)
+- Freshness metadata (`source`, `as_of`, interval, delayed REST label)
+- Local SQLite store
+- FastAPI health and status on localhost
+
+This is research infrastructure, not investment advice.
+
+## What you need
+
+- Windows laptop as the market-hours host (Mac is backup)
+- Python 3.11 or newer
+- An Upstox account and a **read-only Analytics Token** (or another market-data access token)
+- Token stored on the host, **outside this repository**
+
+Do not paste the token into chat, issues, commits, or screenshots.
+
+## Windows setup
+
+Open PowerShell in the repo folder:
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+pip install -e ".[dev]"
+```
+
+If `py -3.12` is missing, install Python 3.12 from python.org and tick **Add python.exe to PATH**.
+
+### Prove the offline path (no token)
+
+```powershell
+pytest
+python -m nse_research_agent offline-bootstrap
+python -m nse_research_agent status
+python -m nse_research_agent serve
+```
+
+Then open `http://127.0.0.1:8000/health` and `http://127.0.0.1:8000/status`.
+
+Offline commands use committed fixtures. They do not call Upstox.
+
+### Token ritual for live data
+
+1. Sign in to the Upstox developer console.
+2. Create or open a **data-only** app. Do not enable order APIs for this agent.
+3. Generate an Analytics Token (read-only, about one year). Prefer this over a daily trading access token.
+4. Store the token on the Windows host in one of these ways.
+
+Environment variable for the current PowerShell session:
+
+```powershell
+$env:UPSTOX_ACCESS_TOKEN = Read-Host "Paste the market-data token"
+```
+
+Or a file outside the repo:
+
+```powershell
+New-Item -ItemType Directory -Force -Path "$env:USERPROFILE\nse-research-secrets" | Out-Null
+notepad "$env:USERPROFILE\nse-research-secrets\upstox-token.txt"
+$env:UPSTOX_TOKEN_FILE = "$env:USERPROFILE\nse-research-secrets\upstox-token.txt"
+```
+
+Put only the token in that file. The agent refuses a token file that lives inside this repository.
+
+Confirm the host can see that a token is set, without printing it:
+
+```powershell
+python -m nse_research_agent status
+```
+
+`token_configured` should be `true`. The token value is never printed.
+
+### Live data commands
+
+These fail clearly unless `UPSTOX_ACCESS_TOKEN` or `UPSTOX_TOKEN_FILE` is set:
+
+```powershell
+python -m nse_research_agent ingest-instruments --live
+python -m nse_research_agent download-history --live
+```
+
+Instrument ingest downloads the official Upstox beginning-of-day file:
+
+`https://assets.upstox.com/market-quote/instruments/exchange/NSE.json.gz`
+
+The cash snapshot keeps NSE `EQ` names only. Indices, F&O, other exchanges, and other series are dropped and counted.
+
+History uses Upstox Historical Candle V3, daily bars, with spacing that stays inside the documented standard limits (50/s, 500/min, 2000/30 min). REST history is labeled `delayed_rest`. It is never labeled live.
+
+A wide cash list can take more than one evening. Re-run `download-history --live` until freshness shows the survivor set complete. Do not clip the universe back to a 50-name watchlist to make a download finish.
+
+## Local data
+
+Default paths:
+
+- SQLite: `data/nse_research.db`
+- Downloaded instrument archive: `data/instruments/NSE.json.gz`
+
+Override with `NSE_AGENT_DATA_DIR` or `NSE_AGENT_DB`. `data/` is gitignored.
+
+Every stored bar carries `source`, `as_of`, and interval. Gaps are written to `candle_gaps`. Missing sessions follow the written NSE cash calendar in the package for 2025 and 2026.
+
+## FastAPI
+
+```powershell
+python -m nse_research_agent serve
+```
+
+Binds to `127.0.0.1:8000` by default. Endpoints:
+
+- `GET /health`
+- `GET /status`
+- `GET /universe/latest`
+- `GET /history/freshness`
+
+There is no order endpoint.
+
+## Safety rules
+
+- No order placement, modify, cancel, GTT, or square-off
+- No scraping and no unofficial quote fallback
+- No token values in logs, status JSON, or error text
+- Private use only. Do not redistribute broker quotes
+
+## Tests
+
+```powershell
+pytest
+```
+
+Tests use fixtures and do not need a live Upstox token.

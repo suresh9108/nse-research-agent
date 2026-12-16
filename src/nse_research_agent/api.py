@@ -1,0 +1,63 @@
+from __future__ import annotations
+
+from fastapi import FastAPI
+
+from nse_research_agent.config import load_settings
+from nse_research_agent.store import Store
+from nse_research_agent.token import token_configured
+
+
+def create_app(store: Store | None = None) -> FastAPI:
+    settings = load_settings()
+    db = store or Store(settings.db_path)
+    app = FastAPI(
+        title="NSE Research Agent",
+        description="Private data foundation. Alert-only. No order placement.",
+        version="0.1.0",
+    )
+
+    @app.get("/health")
+    def health() -> dict:
+        return {
+            "status": "ok",
+            "service": "nse-research-agent",
+            "orders": "disabled",
+        }
+
+    @app.get("/status")
+    def status() -> dict:
+        payload = db.dump_status()
+        payload["token_configured"] = token_configured()
+        payload["freshness_note"] = (
+            "REST and history are delayed. They are never labeled live."
+        )
+        payload["orders"] = "disabled"
+        return payload
+
+    @app.get("/universe/latest")
+    def universe_latest() -> dict:
+        snapshot = db.latest_snapshot()
+        if snapshot is None:
+            return {"snapshot": None, "message": "No dated NSE cash snapshot stored yet."}
+        return {
+            "snapshot_id": snapshot["snapshot_id"],
+            "snapshot_date": snapshot["snapshot_date"],
+            "source": snapshot["source"],
+            "source_file_time": snapshot["source_file_time"],
+            "raw_count": snapshot["raw_count"],
+            "kept_count": snapshot["kept_count"],
+            "dropped_count": snapshot["dropped_count"],
+            "drop_counts": snapshot["drop_counts"],
+            "symbols": snapshot["symbols"],
+        }
+
+    @app.get("/history/freshness")
+    def history_freshness() -> dict:
+        summary = db.history_summary()
+        summary["freshness_note"] = "Historical candles are delayed REST data."
+        return summary
+
+    return app
+
+
+app = create_app()

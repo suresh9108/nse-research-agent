@@ -1,0 +1,415 @@
+from __future__ import annotations
+
+import json
+import sqlite3
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any, Iterable, Iterator
+
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS instruments (
+    instrument_key TEXT PRIMARY KEY,
+    trading_symbol TEXT NOT NULL,
+    name TEXT,
+    isin TEXT,
+    exchange TEXT NOT NULL,
+    segment TEXT NOT NULL,
+    instrument_type TEXT NOT NULL,
+    lot_size REAL,
+    tick_size REAL,
+    security_type TEXT,
+    source TEXT NOT NULL,
+    as_of TEXT NOT NULL,
+    ingested_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS universe_snapshots (
+    snapshot_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    snapshot_date TEXT NOT NULL,
+    source TEXT NOT NULL,
+    source_file_time TEXT,
+    raw_count INTEGER NOT NULL,
+    kept_count INTEGER NOT NULL,
+    dropped_count INTEGER NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS universe_snapshot_members (
+    snapshot_id INTEGER NOT NULL,
+    instrument_key TEXT NOT NULL,
+    trading_symbol TEXT NOT NULL,
+    PRIMARY KEY (snapshot_id, instrument_key),
+    FOREIGN KEY (snapshot_id) REFERENCES universe_snapshots(snapshot_id)
+);
+
+CREATE TABLE IF NOT EXISTS universe_load_drops (
+    drop_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    snapshot_id INTEGER NOT NULL,
+    instrument_key TEXT,
+    trading_symbol TEXT,
+    reason TEXT NOT NULL,
+    FOREIGN KEY (snapshot_id) REFERENCES universe_snapshots(snapshot_id)
+);
+
+CREATE TABLE IF NOT EXISTS candles (
+    instrument_key TEXT NOT NULL,
+    interval TEXT NOT NULL,
+    bar_start TEXT NOT NULL,
+    open REAL NOT NULL,
+    high REAL NOT NULL,
+    low REAL NOT NULL,
+    close REAL NOT NULL,
+    volume REAL NOT NULL,
+    open_interest REAL,
+    source TEXT NOT NULL,
+    as_of TEXT NOT NULL,
+    freshness TEXT NOT NULL,
+    PRIMARY KEY (instrument_key, interval, bar_start, source)
+);
+
+CREATE TABLE IF NOT EXISTS candle_gaps (
+    instrument_key TEXT NOT NULL,
+    interval TEXT NOT NULL,
+    missing_date TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    marked_at TEXT NOT NULL,
+    PRIMARY KEY (instrument_key, interval, missing_date)
+);
+
+CREATE TABLE IF NOT EXISTS history_freshness (
+    instrument_key TEXT NOT NULL,
+    interval TEXT NOT NULL,
+    last_bar_date TEXT,
+    first_bar_date TEXT,
+    bar_count INTEGER NOT NULL,
+    gap_count INTEGER NOT NULL,
+    source TEXT NOT NULL,
+    as_of TEXT NOT NULL,
+    freshness TEXT NOT NULL,
+    complete INTEGER NOT NULL,
+    PRIMARY KEY (instrument_key, interval)
+);
+
+CREATE TABLE IF NOT EXISTS ingest_runs (
+    run_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL,
+    mode TEXT NOT NULL,
+    started_at TEXT NOT NULL,
+    finished_at TEXT,
+    status TEXT NOT NULL,
+    detail TEXT
+);
+"""
+
+
+class Store:
+    def __init__(self, db_path: Path) -> None:
+        self.db_path = Path(db_path)
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._init_schema()
+
+    def connect(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(self.db_path)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON")
+        conn.execute("PRAGMA journal_mode = WAL")
+        return conn
+
+    def _init_schema(self) -> None:
+        with self.connect() as conn:
+            conn.executescript(SCHEMA)
+
+    @contextmanager
+    def session(self) -> Iterator[sqlite3.Connection]:
+        conn = self.connect()
+        try:
+            yield conn
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    def start_run(self, kind: str, mode: str, started_at: str) -> int:
+        with self.session() as conn:
+            cur = conn.execute(
+                "INSERT INTO ingest_runs (kind, mode, started_at, status) VALUES (?, ?, ?, ?)",
+                (kind, mode, started_at, "running"),
+            )
+            return int(cur.lastrowid)
+
+    def finish_run(self, run_id: int, status: str, finished_at: str, detail: str | None = None) -> None:
+        with self.session() as conn:
+            conn.execute(
+                "UPDATE ingest_runs SET status = ?, finished_at = ?, detail = ? WHERE run_id = ?",
+                (status, finished_at, detail, run_id),
+            )
+
+    def replace_instruments(self, rows: Iterable[dict[str, Any]]) -> None:
+        payload = list(rows)
+        with self.session() as conn:
+            conn.execute("DELETE FROM instruments")
+            conn.executemany(
+                """
+                INSERT INTO instruments (
+                    instrument_key, trading_symbol, name, isin, exchange, segment,
+                    instrument_type, lot_size, tick_size, security_type, source, as_of, ingested_at
+                ) VALUES (
+                    :instrument_key, :trading_symbol, :name, :isin, :exchange, :segment,
+                    :instrument_type, :lot_size, :tick_size, :security_type, :source, :as_of, :ingested_at
+                )
+                """,
+                payload,
+            )
+
+    def insert_snapshot(
+        self,
+        snapshot: dict[str, Any],
+        members: list[dict[str, Any]],
+        drops: list[dict[str, Any]],
+    ) -> int:
+        with self.session() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO universe_snapshots (
+                    snapshot_date, source, source_file_time, raw_count, kept_count, dropped_count, created_at
+                ) VALUES (
+                    :snapshot_date, :source, :source_file_time, :raw_count, :kept_count, :dropped_count, :created_at
+                )
+                """,
+                snapshot,
+            )
+            snapshot_id = int(cur.lastrowid)
+            conn.executemany(
+                """
+                INSERT INTO universe_snapshot_members (snapshot_id, instrument_key, trading_symbol)
+                VALUES (?, ?, ?)
+                """,
+                [(snapshot_id, row["instrument_key"], row["trading_symbol"]) for row in members],
+            )
+            conn.executemany(
+                """
+                INSERT INTO universe_load_drops (snapshot_id, instrument_key, trading_symbol, reason)
+                VALUES (?, ?, ?, ?)
+                """,
+                [
+                    (
+                        snapshot_id,
+                        row.get("instrument_key"),
+                        row.get("trading_symbol"),
+                        row["reason"],
+                    )
+                    for row in drops
+                ],
+            )
+            return snapshot_id
+
+    def latest_snapshot(self) -> dict[str, Any] | None:
+        with self.session() as conn:
+            row = conn.execute(
+                "SELECT * FROM universe_snapshots ORDER BY snapshot_id DESC LIMIT 1"
+            ).fetchone()
+            if row is None:
+                return None
+            snapshot = dict(row)
+            members = conn.execute(
+                """
+                SELECT instrument_key, trading_symbol
+                FROM universe_snapshot_members
+                WHERE snapshot_id = ?
+                ORDER BY trading_symbol
+                """,
+                (snapshot["snapshot_id"],),
+            ).fetchall()
+            drops = conn.execute(
+                """
+                SELECT reason, COUNT(*) AS count
+                FROM universe_load_drops
+                WHERE snapshot_id = ?
+                GROUP BY reason
+                ORDER BY reason
+                """,
+                (snapshot["snapshot_id"],),
+            ).fetchall()
+            snapshot["members"] = [dict(item) for item in members]
+            snapshot["drop_counts"] = {item["reason"]: item["count"] for item in drops}
+            snapshot["symbols"] = [item["trading_symbol"] for item in members]
+            return snapshot
+
+    def snapshot_members(self, snapshot_id: int | None = None) -> list[dict[str, Any]]:
+        snapshot = self.latest_snapshot() if snapshot_id is None else None
+        if snapshot_id is None:
+            if snapshot is None:
+                return []
+            snapshot_id = snapshot["snapshot_id"]
+        with self.session() as conn:
+            rows = conn.execute(
+                """
+                SELECT m.instrument_key, m.trading_symbol, i.name, i.isin
+                FROM universe_snapshot_members m
+                LEFT JOIN instruments i ON i.instrument_key = m.instrument_key
+                WHERE m.snapshot_id = ?
+                ORDER BY m.trading_symbol
+                """,
+                (snapshot_id,),
+            ).fetchall()
+            return [dict(row) for row in rows]
+
+    def upsert_candles(self, rows: Iterable[dict[str, Any]]) -> None:
+        payload = list(rows)
+        if not payload:
+            return
+        with self.session() as conn:
+            conn.executemany(
+                """
+                INSERT INTO candles (
+                    instrument_key, interval, bar_start, open, high, low, close, volume,
+                    open_interest, source, as_of, freshness
+                ) VALUES (
+                    :instrument_key, :interval, :bar_start, :open, :high, :low, :close, :volume,
+                    :open_interest, :source, :as_of, :freshness
+                )
+                ON CONFLICT(instrument_key, interval, bar_start, source) DO UPDATE SET
+                    open = excluded.open,
+                    high = excluded.high,
+                    low = excluded.low,
+                    close = excluded.close,
+                    volume = excluded.volume,
+                    open_interest = excluded.open_interest,
+                    as_of = excluded.as_of,
+                    freshness = excluded.freshness
+                """,
+                payload,
+            )
+
+    def replace_gaps(self, instrument_key: str, interval: str, rows: list[dict[str, Any]]) -> None:
+        with self.session() as conn:
+            conn.execute(
+                "DELETE FROM candle_gaps WHERE instrument_key = ? AND interval = ?",
+                (instrument_key, interval),
+            )
+            if rows:
+                conn.executemany(
+                    """
+                    INSERT INTO candle_gaps (instrument_key, interval, missing_date, reason, marked_at)
+                    VALUES (:instrument_key, :interval, :missing_date, :reason, :marked_at)
+                    """,
+                    rows,
+                )
+
+    def upsert_freshness(self, row: dict[str, Any]) -> None:
+        with self.session() as conn:
+            conn.execute(
+                """
+                INSERT INTO history_freshness (
+                    instrument_key, interval, last_bar_date, first_bar_date, bar_count, gap_count,
+                    source, as_of, freshness, complete
+                ) VALUES (
+                    :instrument_key, :interval, :last_bar_date, :first_bar_date, :bar_count, :gap_count,
+                    :source, :as_of, :freshness, :complete
+                )
+                ON CONFLICT(instrument_key, interval) DO UPDATE SET
+                    last_bar_date = excluded.last_bar_date,
+                    first_bar_date = excluded.first_bar_date,
+                    bar_count = excluded.bar_count,
+                    gap_count = excluded.gap_count,
+                    source = excluded.source,
+                    as_of = excluded.as_of,
+                    freshness = excluded.freshness,
+                    complete = excluded.complete
+                """,
+                row,
+            )
+
+    def candles_for(self, instrument_key: str, interval: str) -> list[dict[str, Any]]:
+        with self.session() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM candles
+                WHERE instrument_key = ? AND interval = ?
+                ORDER BY bar_start
+                """,
+                (instrument_key, interval),
+            ).fetchall()
+            return [dict(row) for row in rows]
+
+    def history_summary(self) -> dict[str, Any]:
+        with self.session() as conn:
+            symbols = conn.execute(
+                "SELECT COUNT(*) AS n FROM history_freshness"
+            ).fetchone()["n"]
+            complete = conn.execute(
+                "SELECT COUNT(*) AS n FROM history_freshness WHERE complete = 1"
+            ).fetchone()["n"]
+            gaps = conn.execute("SELECT COUNT(*) AS n FROM candle_gaps").fetchone()["n"]
+            bars = conn.execute("SELECT COUNT(*) AS n FROM candles").fetchone()["n"]
+            latest = conn.execute(
+                "SELECT MAX(as_of) AS as_of FROM history_freshness"
+            ).fetchone()["as_of"]
+            freshness_rows = conn.execute(
+                """
+                SELECT instrument_key, interval, last_bar_date, bar_count, gap_count,
+                       source, as_of, freshness, complete
+                FROM history_freshness
+                ORDER BY instrument_key
+                """
+            ).fetchall()
+            return {
+                "symbols_with_history": symbols,
+                "symbols_complete": complete,
+                "gap_marks": gaps,
+                "bar_count": bars,
+                "as_of": latest,
+                "freshness": "delayed_rest" if symbols else None,
+                "rows": [dict(row) for row in freshness_rows],
+            }
+
+    def instrument_count(self) -> int:
+        with self.session() as conn:
+            return int(conn.execute("SELECT COUNT(*) AS n FROM instruments").fetchone()["n"])
+
+    def latest_run(self, kind: str | None = None) -> dict[str, Any] | None:
+        with self.session() as conn:
+            if kind:
+                row = conn.execute(
+                    "SELECT * FROM ingest_runs WHERE kind = ? ORDER BY run_id DESC LIMIT 1",
+                    (kind,),
+                ).fetchone()
+            else:
+                row = conn.execute(
+                    "SELECT * FROM ingest_runs ORDER BY run_id DESC LIMIT 1"
+                ).fetchone()
+            return dict(row) if row else None
+
+    def dump_status(self) -> dict[str, Any]:
+        snapshot = self.latest_snapshot()
+        history = self.history_summary()
+        if snapshot:
+            snapshot = {
+                key: snapshot[key]
+                for key in (
+                    "snapshot_id",
+                    "snapshot_date",
+                    "source",
+                    "source_file_time",
+                    "raw_count",
+                    "kept_count",
+                    "dropped_count",
+                    "created_at",
+                    "drop_counts",
+                )
+            }
+        history_public = {key: history[key] for key in history if key != "rows"}
+        return {
+            "instrument_count": self.instrument_count(),
+            "snapshot": snapshot,
+            "history": history_public,
+            "last_instrument_run": self.latest_run("instruments"),
+            "last_history_run": self.latest_run("history"),
+        }
+
+
+def json_detail(payload: dict[str, Any]) -> str:
+    return json.dumps(payload, sort_keys=True)
