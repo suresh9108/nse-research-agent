@@ -1,0 +1,15 @@
+{
+  "label": "paper-only",
+  "stress_slippage": "1x",
+  "trade_count": 0,
+  "open_count": 0,
+  "pnl_after_costs": 0,
+  "win_count": 0,
+  "loss_count": 0,
+  "max_drawdown": 0.0,
+  "curve": [],
+  "ideas": [],
+  "cost_version": "COST@1.0.0",
+  "orders": "disabled",
+  "note": "Paper P/L after costs. This is not live account P/L."
+}

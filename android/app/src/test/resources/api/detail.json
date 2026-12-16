@@ -1,0 +1,146 @@
+{
+  "symbol": "ADANIENT",
+  "exchange": "NSE",
+  "side": null,
+  "decision": "NO_TRADE",
+  "last_closed_price": 155.8,
+  "current_or_last_closed_price": 155.8,
+  "entry_range": null,
+  "planned_entry": null,
+  "stop": null,
+  "t1": null,
+  "reward_to_risk": null,
+  "strategy_id": "S1",
+  "strategy_version": "S1@1.0.0",
+  "timeframe": "1d",
+  "reason": "failed:pullback_toward_sma20",
+  "quality_checklist": [
+    {
+      "detail": {
+        "close": 155.8,
+        "sma_50": 146.0,
+        "sma_50_prev": 145.6
+      },
+      "name": "trend_on",
+      "passed": true
+    },
+    {
+      "detail": {
+        "no_close_below_sma50": true,
+        "pullback_low": null
+      },
+      "name": "pullback_toward_sma20",
+      "passed": false
+    },
+    {
+      "detail": {
+        "close": 155.8,
+        "sma_20": 152.0
+      },
+      "name": "close_back_above_sma20",
+      "passed": true
+    },
+    {
+      "detail": {
+        "avg_volume_20": 100331.5,
+        "volume": 100341.0
+      },
+      "name": "volume_at_least_avg20",
+      "passed": true
+    }
+  ],
+  "quality_score": 4,
+  "quality_note": "Checklist completeness plus data freshness. Not a win probability.",
+  "invalidation": null,
+  "invalidation_before_fill": null,
+  "invalidation_after_fill": null,
+  "signal_expiry": null,
+  "paper_time_stop": null,
+  "data_timestamp": "2026-12-16T22:28:06.821705+05:30",
+  "freshness_label": "closed_bar",
+  "source": "upstox",
+  "session": "2026-12-15",
+  "footer": "Paper research record. The app will not place an order.",
+  "lock_screen_footer": "No order will be placed.",
+  "orders": "disabled",
+  "paper_only": true,
+  "evaluation_id": 2566,
+  "one_line_reason": "failed:pullback_toward_sma20",
+  "tab": "digest",
+  "alert_eligible": false,
+  "phone_alert": false,
+  "cap_overflow": false,
+  "silent": false,
+  "payload": {
+    "alert_eligible": false,
+    "atr_14": 2.699999999999999,
+    "avg_volume_20": 100331.5,
+    "bar_close": "2026-12-15T15:30:00+05:30",
+    "cap_overflow": false,
+    "cap_selected": false,
+    "challenger": false,
+    "conditions": [
+      {
+        "detail": {
+          "close": 155.8,
+          "sma_50": 146.0,
+          "sma_50_prev": 145.6
+        },
+        "name": "trend_on",
+        "passed": true
+      },
+      {
+        "detail": {
+          "no_close_below_sma50": true,
+          "pullback_low": null
+        },
+        "name": "pullback_toward_sma20",
+        "passed": false
+      },
+      {
+        "detail": {
+          "close": 155.8,
+          "sma_20": 152.0
+        },
+        "name": "close_back_above_sma20",
+        "passed": true
+      },
+      {
+        "detail": {
+          "avg_volume_20": 100331.5,
+          "volume": 100341.0
+        },
+        "name": "volume_at_least_avg20",
+        "passed": true
+      }
+    ],
+    "data_timestamp": "2026-12-16T22:28:06.821705+05:30",
+    "decision": "NO_TRADE",
+    "exchange": "NSE",
+    "footer": "Paper research record. The app will not place an order.",
+    "freshness": "delayed_rest",
+    "freshness_label": "closed_bar",
+    "horizon_days": 10,
+    "instrument_key": "NSE_EQ|INE423A01024",
+    "last_closed_price": 155.8,
+    "orders": "disabled",
+    "phone_alert": false,
+    "primary": true,
+    "pullback_low": null,
+    "quality_note": "Checklist completeness plus data freshness. Not a win probability.",
+    "quality_score": 4,
+    "reason": "failed:pullback_toward_sma20",
+    "session": "2026-12-15",
+    "side": null,
+    "sma_20": 152.0,
+    "sma_50": 146.0,
+    "sma_50_prev": 145.6,
+    "source": "upstox",
+    "strategy_id": "S1",
+    "strategy_version": "S1@1.0.0",
+    "symbol": "ADANIENT",
+    "timeframe": "1d"
+  },
+  "freshness_badge": "closed_bar",
+  "place_order": false
+}

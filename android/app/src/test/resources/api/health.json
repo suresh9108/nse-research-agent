@@ -1,0 +1,9 @@
+{
+  "status": "ok",
+  "service": "nse-research-agent",
+  "orders": "disabled",
+  "pairing_required": true,
+  "paired": true,
+  "fcm_configured": false,
+  "agent": "reachable"
+}

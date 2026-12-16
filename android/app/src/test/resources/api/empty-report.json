@@ -1,0 +1,24 @@
+{
+  "as_of_session": null,
+  "session_status": null,
+  "scorecard": null,
+  "funnel": {
+    "cash_loaded": 0,
+    "broken_dropped": 0,
+    "illiquid_dropped": 0,
+    "survivors": 0,
+    "screen_passers": 0,
+    "full_evaluations": 0,
+    "alerts_pushed": 0,
+    "evaluations_logged": 0,
+    "as_of_session": null,
+    "incomplete_universe": true
+  },
+  "outcomes_to_review": {},
+  "why_no_trade": [],
+  "research_queue": [],
+  "auto_promote": false,
+  "orders": "disabled",
+  "paper_only": true,
+  "note": "Daily research report. The research queue does not auto-promote a challenger."
+}

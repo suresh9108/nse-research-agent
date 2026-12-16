@@ -1,0 +1,54 @@
+{
+  "label": "paper-only",
+  "stress_slippage": "1x",
+  "trade_count": 2,
+  "open_count": 0,
+  "pnl_after_costs": -302.6259256514972,
+  "win_count": 1,
+  "loss_count": 1,
+  "max_drawdown": -331.1061495114495,
+  "curve": [
+    {
+      "idea_id": 1,
+      "equity": -331.1061495114495,
+      "pnl_after_costs": -331.1061495114495
+    },
+    {
+      "idea_id": 2,
+      "equity": -302.6259256514972,
+      "pnl_after_costs": 28.480223859952293
+    }
+  ],
+  "ideas": [
+    {
+      "idea_id": 1,
+      "symbol": "CIPLA",
+      "strategy_id": "S1",
+      "status": "CLOSED",
+      "outcome": "HIT_SL",
+      "pnl_after_costs": -331.1061495114495,
+      "paper_only": true
+    },
+    {
+      "idea_id": 2,
+      "symbol": "SBILIFE",
+      "strategy_id": "S1",
+      "status": "CLOSED",
+      "outcome": "EXPIRED",
+      "pnl_after_costs": 28.480223859952293,
+      "paper_only": true
+    },
+    {
+      "idea_id": 5,
+      "symbol": "SBILIFE",
+      "strategy_id": "S1",
+      "status": "CLOSED",
+      "outcome": "UNSCORED_DATA",
+      "pnl_after_costs": null,
+      "paper_only": true
+    }
+  ],
+  "cost_version": "COST@1.0.0",
+  "orders": "disabled",
+  "note": "Paper P/L after costs. This is not live account P/L."
+}

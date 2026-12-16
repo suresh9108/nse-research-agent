@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">NSE Research</string>
+    <string name="banner">Laptop analyzes. Phone alerts. You trade manually. This app never places orders.</string>
+    <string name="footer">Paper research record. The app will not place an order.</string>
+</resources>

@@ -1,0 +1,37 @@
+{
+  "market_session": "closed",
+  "feed_status": "unknown",
+  "feed": {
+    "status": "unknown",
+    "feed_mode": null,
+    "last_tick_at": null,
+    "freshness_label": "delayed_rest",
+    "stale": false
+  },
+  "last_update": null,
+  "engine_health": "ok",
+  "host_name": "cursor",
+  "funnel": {
+    "cash_loaded": 0,
+    "broken_dropped": 0,
+    "illiquid_dropped": 0,
+    "survivors": 0,
+    "screen_passers": 0,
+    "full_evaluations": 0,
+    "alerts_pushed": 0,
+    "evaluations_logged": 0,
+    "as_of_session": null
+  },
+  "today": {
+    "active_paper_ideas": 0,
+    "no_trade_count": 0,
+    "paper_pnl_after_costs": 0,
+    "paper_only": true
+  },
+  "banner": "Laptop analyzes. Phone alerts. You trade manually. This app never places orders.",
+  "incomplete_universe": true,
+  "bootstrap_note": "Universe load is incomplete. Home does not claim that all NSE names are live.",
+  "orders": "disabled",
+  "paper_only": true,
+  "footer": "Paper research record. The app will not place an order."
+}

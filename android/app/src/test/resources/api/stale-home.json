@@ -1,0 +1,37 @@
+{
+  "market_session": "closed",
+  "feed_status": "incomplete",
+  "feed": {
+    "status": "unknown",
+    "feed_mode": null,
+    "last_tick_at": null,
+    "freshness_label": "stale",
+    "stale": true
+  },
+  "last_update": "2026-12-16T22:28:09.503789+05:30",
+  "engine_health": "ok",
+  "host_name": "cursor",
+  "funnel": {
+    "cash_loaded": 48,
+    "broken_dropped": 2,
+    "illiquid_dropped": 4,
+    "survivors": 42,
+    "screen_passers": 41,
+    "full_evaluations": 126,
+    "alerts_pushed": 0,
+    "evaluations_logged": 174,
+    "as_of_session": "2026-12-15"
+  },
+  "today": {
+    "active_paper_ideas": 0,
+    "no_trade_count": 125,
+    "paper_pnl_after_costs": -302.6259256514972,
+    "paper_only": true
+  },
+  "banner": "Laptop analyzes. Phone alerts. You trade manually. This app never places orders.",
+  "incomplete_universe": false,
+  "bootstrap_note": null,
+  "orders": "disabled",
+  "paper_only": true,
+  "footer": "Paper research record. The app will not place an order."
+}

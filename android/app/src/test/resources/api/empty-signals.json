@@ -1,0 +1,11 @@
+{
+  "strategy_run": null,
+  "cards": [],
+  "tabs": {
+    "alert": 0,
+    "research": 0,
+    "digest": 0
+  },
+  "message": "No strategy session stored yet.",
+  "orders": "disabled"
+}

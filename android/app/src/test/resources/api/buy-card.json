@@ -1,0 +1,53 @@
+{
+  "symbol": "RELIANCE",
+  "exchange": "NSE",
+  "side": "BUY",
+  "decision": "BUY",
+  "last_closed_price": 2471.5,
+  "current_or_last_closed_price": 2471.5,
+  "entry_range": [
+    2465.0,
+    2475.0
+  ],
+  "planned_entry": 2470.0,
+  "stop": 2432.0,
+  "t1": 2546.0,
+  "reward_to_risk": 2.0,
+  "strategy_id": "S1",
+  "strategy_version": "S1@1.0.0",
+  "timeframe": "1d",
+  "reason": "S1 pullback then close back above the 20-day average",
+  "quality_checklist": [
+    {
+      "name": "trend_on",
+      "passed": true,
+      "detail": {
+        "close": 2471.5
+      }
+    }
+  ],
+  "quality_score": 5,
+  "quality_note": "Checklist completeness plus data freshness. Not a win probability.",
+  "invalidation": "Gap above T1 or through the stop before fill",
+  "invalidation_before_fill": "Gap above T1 or through the stop before fill",
+  "invalidation_after_fill": "Daily close below the 50-day average",
+  "signal_expiry": "2026-12-16",
+  "paper_time_stop": "10 sessions",
+  "data_timestamp": "2026-12-15T15:30:00+05:30",
+  "freshness_label": "closed_bar",
+  "source": "upstox",
+  "session": "2026-12-15",
+  "footer": "Paper research record. The app will not place an order.",
+  "lock_screen_footer": "No order will be placed.",
+  "orders": "disabled",
+  "paper_only": true,
+  "evaluation_id": 1,
+  "one_line_reason": "S1 pullback then close back above the 20-day average",
+  "tab": "alert",
+  "alert_eligible": true,
+  "phone_alert": true,
+  "cap_overflow": false,
+  "silent": false,
+  "place_order": false,
+  "freshness_badge": "closed_bar"
+}

@@ -17,3 +17,14 @@ __pycache__/
 secrets/
 .DS_Store
 Thumbs.db
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/.idea/
+android/*.iml
+android/app/*.iml
+android/captures/
+*.apk
+*.ap_
+google-services.json

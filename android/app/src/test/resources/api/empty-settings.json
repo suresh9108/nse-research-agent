@@ -1,0 +1,108 @@
+{
+  "host_reachable": true,
+  "host_name": "cursor",
+  "feed_source": "none",
+  "last_tick_at": null,
+  "stale_rule_seconds": 30,
+  "feed_version": "FEED@1.0.0",
+  "pairing": {
+    "paired": true,
+    "device_count": 1,
+    "devices": [
+      {
+        "device_id": "adcf063936147851",
+        "device_name": "empty",
+        "created_at": "2026-12-16T22:28:31.365112+05:30",
+        "last_seen_at": "2026-12-16T22:28:31.402613+05:30",
+        "fcm_token_configured": false
+      }
+    ],
+    "pairing_open": false,
+    "orders": "disabled"
+  },
+  "notification_toggles": {
+    "phone_alerts_enabled": true,
+    "fcm_configured": false,
+    "channel": "local_log"
+  },
+  "order_placement": "disabled",
+  "order_credentials_stored": false,
+  "token_configured": false,
+  "versions": {
+    "universe": {
+      "broken": {
+        "version": "BROKEN@1.0.0",
+        "min_closed_bars": 51,
+        "lookback_sessions": 51,
+        "sma_slow": 50,
+        "atr_period": 14
+      },
+      "liquidity": {
+        "version": "LIQUIDITY@1.0.0",
+        "min_last_close": 20.0,
+        "median_turnover_sessions": 20,
+        "min_median_turnover": 10000000.0,
+        "volume_lookback_sessions": 20,
+        "min_sessions_with_volume": 18,
+        "recent_sessions": 5,
+        "max_zero_volume_days_recent": 0
+      },
+      "screen": {
+        "version": "SCREEN@1.0.0",
+        "sma_slow": 50,
+        "sma_fast": 20,
+        "atr_period": 14,
+        "volume_avg_sessions": 20,
+        "s2_proximity_pct": 1.0,
+        "c2_enabled": true,
+        "c2_rsi_period": 14,
+        "c2_rsi_stretch": 30.0
+      }
+    },
+    "strategies": {
+      "s1_version": "S1@1.0.0",
+      "s2_version": "S2@1.0.0",
+      "c2_version": "C2@1.0.0",
+      "b0_version": "B0@1.0.0",
+      "sma_slow": 50,
+      "sma_fast": 20,
+      "atr_period": 14,
+      "volume_avg_sessions": 20,
+      "rsi_period": 14,
+      "s1_pullback_sessions": 5,
+      "s1_atr_mult": 1.5,
+      "s1_max_risk_pct": 0.04,
+      "s1_horizon_days": 10,
+      "s1_target_r": 2.0,
+      "s2_volume_mult": 1.5,
+      "s2_max_range_atr": 2.5,
+      "s2_chase_atr": 0.5,
+      "s2_horizon_days": 5,
+      "s2_target_r": 2.0,
+      "c2_enabled": true,
+      "c2_rsi_stretch": 30.0,
+      "c2_horizon_days": 5,
+      "c2_target_r": 1.5,
+      "rr_floor": 1.5,
+      "daily_alert_cap": 5,
+      "long_only": true
+    },
+    "feed": {
+      "version": "FEED@1.0.0",
+      "subscribe_mode": "ltpc",
+      "ltpc_key_cap": 5000,
+      "max_connections": 1,
+      "session_open": "09:15:00",
+      "session_close": "15:30:00",
+      "stale_seconds": 30,
+      "host_sleep_seconds": 90,
+      "reconnect_backoff_seconds": 2.0,
+      "reconnect_backoff_max_seconds": 30.0,
+      "subscribe_chunk": 100
+    },
+    "costs": "COST@1.0.0"
+  },
+  "versions_read_only": true,
+  "orders": "disabled",
+  "footer": "Paper research record. The app will not place an order."
+}

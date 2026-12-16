@@ -1,0 +1,52 @@
+{
+  "ideas": [
+    {
+      "idea_id": 1,
+      "symbol": "CIPLA",
+      "strategy_id": "S1",
+      "strategy_version": "S1@1.0.0",
+      "status": "CLOSED",
+      "outcome": "HIT_SL",
+      "signal_session": "2026-11-25",
+      "fill_session": "2026-11-26",
+      "exit_session": "2026-11-26",
+      "pnl_after_costs": -331.1061495114495,
+      "r_multiple": -1.0158094435075875,
+      "paper_only": true
+    },
+    {
+      "idea_id": 2,
+      "symbol": "SBILIFE",
+      "strategy_id": "S1",
+      "strategy_version": "S1@1.0.0",
+      "status": "CLOSED",
+      "outcome": "EXPIRED",
+      "signal_session": "2026-11-25",
+      "fill_session": "2026-11-26",
+      "exit_session": "2026-12-09",
+      "pnl_after_costs": 28.480223859952293,
+      "r_multiple": 0.23443223443224506,
+      "paper_only": true
+    },
+    {
+      "idea_id": 5,
+      "symbol": "SBILIFE",
+      "strategy_id": "S1",
+      "strategy_version": "S1@1.0.0",
+      "status": "CLOSED",
+      "outcome": "UNSCORED_DATA",
+      "signal_session": "2026-12-09",
+      "fill_session": "2026-12-10",
+      "exit_session": "2026-12-15",
+      "pnl_after_costs": null,
+      "r_multiple": null,
+      "paper_only": true
+    }
+  ],
+  "losers_visible": true,
+  "loser_count": 1,
+  "expired_count": 1,
+  "strategy_version": null,
+  "label": "paper-only",
+  "orders": "disabled"
+}

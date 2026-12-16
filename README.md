@@ -28,9 +28,11 @@ Step 1 is the data foundation. Step 2 is the universe funnel. Step 3 is strategi
 - Deduped primary S1/S2 paper alerts. Challengers, NO TRADE, duplicates, and stale feeds stay off the lock screen
 - FCM only when host credentials and a paired device token exist. Otherwise a local notification log
 
-There is no permanent 50-name watchlist. Survivors can be a large set. Challengers stay silent. Android screens are a later step.
+There is no permanent 50-name watchlist. Survivors can be a large set. Challengers stay silent. Step 6 is the private Android dashboard in `android/`.
 
 This is research infrastructure, not investment advice.
+
+Step 6 adds a private Kotlin / Jetpack Compose APK: pairing, Home funnel, signals, signal detail, history including losers, paper performance, daily report, and settings / health. The phone caches the last good read. If the host is down it shows **agent unreachable**. Stale feeds grey the cards. Empty funnel, empty signals, and empty history have their own states. There are no order buttons.
 
 ## What you need
 
@@ -215,6 +217,38 @@ Binds to `127.0.0.1:8000` by default. Set `NSE_AGENT_HOST` only to localhost or 
 
 There is no order endpoint.
 
+## Android app
+
+The phone app lives in `android/`. It talks only to the paired `/v1` API. It does not host the WebSocket, does not run strategies, and does not place orders.
+
+Build a debug APK (Android SDK 35, JDK 17+):
+
+```bash
+cd android
+./gradlew :app:assembleDebug :app:testDebugUnitTest
+```
+
+The APK is `android/app/build/outputs/apk/debug/app-debug.apk`.
+
+Install it on the phone (sideload; this is not a Play Store app):
+
+1. On the Windows host, bind the API to a private LAN address and start pairing:
+
+```powershell
+$env:NSE_AGENT_HOST = "192.168.1.20"   # replace with the laptop LAN IP
+python -m nse_research_agent pair-start
+python -m nse_research_agent serve
+```
+
+2. Keep the phone on the same LAN or personal mesh VPN. Public binds stay refused.
+3. Allow install from this source, then install the debug APK.
+4. Enter `http://<laptop-lan-ip>:8000` and the one-time pairing code.
+5. Do not paste the pairing code, device secret, Upstox token, or FCM JSON into chat or the repo.
+
+The default host bind remains `127.0.0.1`. A physical phone cannot reach localhost on the laptop. Use the LAN IP.
+
+Push: without FCM the host writes a local notification log. After pairing, the app can raise a local notification from `GET /v1/notifications` when it refreshes. FCM on the phone needs your own `google-services.json`, which stays out of this repository.
+
 ## Safety rules
 
 - No order placement, modify, cancel, GTT, or square-off
@@ -223,6 +257,7 @@ There is no order endpoint.
 - No pairing secrets or FCM credential values in logs, status JSON, or error text
 - Private bind only. Pair the phone. Do not put the engine on the public internet
 - Private use only. Do not redistribute broker quotes
+- Android shows no order buttons and stores no order credentials
 
 ## Tests
 

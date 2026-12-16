@@ -1,0 +1,122 @@
+{
+  "as_of_session": "2026-12-15",
+  "session_status": "incomplete",
+  "scorecard": {
+    "as_of_session": "2026-12-15",
+    "checks": {
+      "alerts_muted": true,
+      "host_stayed_up": false,
+      "losers_remain_visible": true,
+      "no_live_alert_while_stale": true,
+      "phone_push": "local_log"
+    },
+    "evaluations": {
+      "alert_eligible": 0,
+      "alerts_sent": 0,
+      "buy": 0,
+      "cap_overflow": 0,
+      "challenger_signals": 0,
+      "duplicates_blocked": 0,
+      "hold": 0,
+      "live_looking_alerts_muted": true,
+      "no_trade": 0
+    },
+    "feed": {
+      "healthy_symbols": 0,
+      "host_sleep": false,
+      "last_tick_at": null,
+      "mode": null,
+      "reconnects": 0,
+      "stale_symbols": 0,
+      "subscribe_mode": "ltpc",
+      "subscribed_count": 0,
+      "unhealthy_symbols": []
+    },
+    "funnel": {
+      "alerts_pushed": 0,
+      "broken_dropped": 2,
+      "cash_loaded": 48,
+      "evaluations_logged": 48,
+      "full_evaluations": 0,
+      "illiquid_dropped": 4,
+      "screen_fail": 1,
+      "screen_passers": 41,
+      "survivors": 42
+    },
+    "incidents": [],
+    "incomplete_reasons": [
+      "monitor_not_run"
+    ],
+    "note": "Daily scorecard. Incomplete sessions are operations failures, not strategy results.",
+    "operations_failure": true,
+    "orders": "disabled",
+    "paper": {
+      "closed_today": 1,
+      "label": "paper-only",
+      "open_ideas": [],
+      "pnl_running_after_costs": -302.6259256514972,
+      "pnl_today_after_costs": 0
+    },
+    "path": "/tmp/tmp3r3hjx1q/data/reports/scorecard-2026-12-15.json",
+    "resolutions": {
+      "UNSCORED_DATA": 1
+    },
+    "session_status": "incomplete",
+    "versions": {
+      "feed": {
+        "host_sleep_seconds": 90,
+        "ltpc_key_cap": 5000,
+        "max_connections": 1,
+        "reconnect_backoff_max_seconds": 30.0,
+        "reconnect_backoff_seconds": 2.0,
+        "session_close": "15:30:00",
+        "session_open": "09:15:00",
+        "stale_seconds": 30,
+        "subscribe_chunk": 100,
+        "subscribe_mode": "ltpc",
+        "version": "FEED@1.0.0"
+      },
+      "strategies": {
+        "s1": "S1@1.0.0",
+        "s2": "S2@1.0.0"
+      }
+    }
+  },
+  "funnel": {
+    "alerts_pushed": 0,
+    "broken_dropped": 2,
+    "cash_loaded": 48,
+    "evaluations_logged": 48,
+    "full_evaluations": 0,
+    "illiquid_dropped": 4,
+    "screen_fail": 1,
+    "screen_passers": 41,
+    "survivors": 42
+  },
+  "outcomes_to_review": {
+    "UNSCORED_DATA": 1
+  },
+  "why_no_trade": [
+    {
+      "reason": "failed:close_above_yesterday_high",
+      "count": 39
+    },
+    {
+      "reason": "failed:prior_rsi_stretched",
+      "count": 39
+    },
+    {
+      "reason": "failed:pullback_toward_sma20",
+      "count": 38
+    },
+    {
+      "reason": "bearish_avoid",
+      "count": 9
+    }
+  ],
+  "research_queue": [],
+  "auto_promote": false,
+  "orders": "disabled",
+  "paper_only": true,
+  "note": "Daily research report. The research queue does not auto-promote a challenger."
+}
