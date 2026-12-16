@@ -2,7 +2,7 @@
 
 Private personal NSE research and alert agent. **Alert-only.** This repository never places orders, never stores order credentials, and never talks to a broker order API.
 
-Step 1 is the data foundation. Step 2 is the universe funnel. Step 3 is strategies and the paper ledger. Step 4 is the host live monitor:
+Step 1 is the data foundation. Step 2 is the universe funnel. Step 3 is strategies and the paper ledger. Step 4 is the host live monitor. Step 5 is the private phone API, pairing, and deduped primary alerts:
 
 - Official Upstox NSE instrument master ingest
 - Dated NSE cash snapshot (`EQ` series only)
@@ -23,8 +23,12 @@ Step 1 is the data foundation. Step 2 is the universe funnel. Step 3 is strategi
 - Stale-feed mute, reconnect, and incomplete-session marks
 - After-close evaluation of S1 and S2 on closed daily bars
 - Daily scorecard
+- Private paired API for Home funnel, signals, history, paper, daily report, and settings / health
+- Phone pairing with a one-time host code and a hashed device secret
+- Deduped primary S1/S2 paper alerts. Challengers, NO TRADE, duplicates, and stale feeds stay off the lock screen
+- FCM only when host credentials and a paired device token exist. Otherwise a local notification log
 
-There is no permanent 50-name watchlist. Survivors can be a large set. Challengers stay silent. Phone alerts and the Android app are later steps.
+There is no permanent 50-name watchlist. Survivors can be a large set. Challengers stay silent. Android screens are a later step.
 
 This is research infrastructure, not investment advice.
 
@@ -61,13 +65,15 @@ python -m nse_research_agent replay-session --from 2026-11-25 --through 2026-12-
 python -m nse_research_agent monitor --offline --as-of 2026-12-15
 python -m nse_research_agent after-close --offline --as-of 2026-12-15
 python -m nse_research_agent scorecard
+python -m nse_research_agent dispatch-alerts --as-of 2026-11-25
+python -m nse_research_agent pair-start
 python -m nse_research_agent status
 python -m nse_research_agent serve
 ```
 
-Then open `http://127.0.0.1:8000/health`, `http://127.0.0.1:8000/status`, `http://127.0.0.1:8000/universe/pipeline/latest`, `http://127.0.0.1:8000/ledger/latest`, `http://127.0.0.1:8000/paper/latest`, `http://127.0.0.1:8000/feed/latest`, and `http://127.0.0.1:8000/scorecard/latest`.
+Then open `http://127.0.0.1:8000/health`. Host-local operator reads stay on localhost: `/status`, `/universe/pipeline/latest`, `/ledger/latest`, `/paper/latest`, `/feed/latest`, `/scorecard/latest`. The phone uses the paired `/v1` routes after exchanging the pairing code.
 
-Offline commands use committed fixtures or a simulated LTPC tape. They do not call Upstox. `offline-bootstrap` loads the fixture cash list, fixture daily history, then dry-runs the funnel as of 2026-12-15. `run-session` evaluates passers. `replay-session` walks a stored window and diffs a recompute. `monitor --offline` replays simulated ticks for the passer set and builds closed candles. `after-close` marks the session complete or incomplete and writes the daily scorecard.
+Offline commands use committed fixtures or a simulated LTPC tape. They do not call Upstox. `offline-bootstrap` loads the fixture cash list, fixture daily history, then dry-runs the funnel as of 2026-12-15. `run-session` evaluates passers. `replay-session` walks a stored window and diffs a recompute. `monitor --offline` replays simulated ticks for the passer set and builds closed candles. `after-close` marks the session complete or incomplete, writes the daily scorecard, and dispatches primary alerts when the feed is healthy. `dispatch-alerts` can also write the local notification log for a stored session.
 
 Starting filter defaults, frozen as version `1.0.0`:
 
@@ -85,7 +91,9 @@ Starting strategy defaults, frozen as version `1.0.0`:
 - B0: for each primary BUY, a naive same-horizon hold after the same costs.
 - Paper: decision on the closed bar; entry next session open plus 0.05% slippage; 0.20% illustrative round-trip cost; same-bar stop and target assume the stop first; gap through the stop fills at the open.
 - Outcome labels: `HIT_T1`, `HIT_SL`, `INVALIDATED`, `EXPIRED`, `UNSCORED_DATA`.
-- Daily primary cap is 5. Overflow stays in the ledger. Step 3 pushes no phone alerts.
+- Daily primary cap is 5. Overflow stays on the Signals list and is not pushed.
+- Phone push is primary S1/S2 BUY paper ideas only. A second dispatch of the same card is a duplicate and is suppressed.
+- A stale or incomplete feed mutes alerts. Challengers stay silent.
 
 ### Token ritual for live data
 
@@ -153,13 +161,45 @@ Override with `NSE_AGENT_DATA_DIR` or `NSE_AGENT_DB`. `data/` is gitignored.
 
 Every stored bar carries `source`, `as_of`, and interval. Gaps are written to `candle_gaps`. Missing sessions follow the written NSE cash calendar in the package for 2025 and 2026.
 
+## Pairing and phone API
+
+On the host:
+
+```powershell
+python -m nse_research_agent pair-start
+python -m nse_research_agent serve
+```
+
+`pair-start` prints a one-time code. The phone posts that code to `POST /pair` and stores the returned device secret. Later phone calls send `Authorization: Bearer <device_secret>`. Pairing codes and device secrets are never written to status JSON.
+
+Phone routes, all paired:
+
+- `GET /v1/home` funnel counts, feed status, paper snapshot
+- `GET /v1/signals` and `GET /v1/signals/{evaluation_id}`
+- `GET /v1/history`
+- `GET /v1/paper`
+- `GET /v1/report/daily`
+- `GET /v1/settings`
+- `GET /v1/notifications`
+
+`GET /health` stays a minimal reachability payload: status, pairing required, orders disabled.
+
+Without FCM credentials the host writes `data/notifications/notifications-YYYY-MM-DD.jsonl`. Optional FCM uses a service-account JSON **outside this repository**:
+
+```powershell
+$env:FCM_SERVICE_ACCOUNT_FILE = "$env:USERPROFILE\nse-research-secrets\fcm-service-account.json"
+$env:FCM_PROJECT_ID = "your-firebase-project-id"
+```
+
+Do not paste FCM JSON, pairing codes, or device secrets into chat, issues, commits, or screenshots.
+
 ## FastAPI
 
 ```powershell
 python -m nse_research_agent serve
 ```
 
-Binds to `127.0.0.1:8000` by default. Endpoints:
+Binds to `127.0.0.1:8000` by default. Set `NSE_AGENT_HOST` only to localhost or a private LAN address. Public binds are refused. Host-local operator endpoints:
 
 - `GET /health`
 - `GET /status`
@@ -170,6 +210,8 @@ Binds to `127.0.0.1:8000` by default. Endpoints:
 - `GET /paper/latest`
 - `GET /feed/latest`
 - `GET /scorecard/latest`
+- `POST /pair`
+- `GET /pair/status`
 
 There is no order endpoint.
 
@@ -178,6 +220,8 @@ There is no order endpoint.
 - No order placement, modify, cancel, GTT, or square-off
 - No scraping and no unofficial quote fallback
 - No token values in logs, status JSON, or error text
+- No pairing secrets or FCM credential values in logs, status JSON, or error text
+- Private bind only. Pair the phone. Do not put the engine on the public internet
 - Private use only. Do not redistribute broker quotes
 
 ## Tests

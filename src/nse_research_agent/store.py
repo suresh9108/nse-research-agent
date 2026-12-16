@@ -238,6 +238,43 @@ CREATE TABLE IF NOT EXISTS daily_scorecards (
     path TEXT,
     created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS pairing_challenges (
+    challenge_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    code_hash TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    used INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS paired_devices (
+    device_id TEXT PRIMARY KEY,
+    device_name TEXT NOT NULL,
+    secret_hash TEXT NOT NULL,
+    fcm_token TEXT,
+    created_at TEXT NOT NULL,
+    last_seen_at TEXT,
+    revoked INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS notification_log (
+    notification_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    as_of_session TEXT NOT NULL,
+    evaluation_id INTEGER,
+    symbol TEXT,
+    strategy_id TEXT,
+    dedupe_key TEXT NOT NULL,
+    channel TEXT NOT NULL,
+    status TEXT NOT NULL,
+    reason TEXT,
+    payload TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS host_settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
 """
 
 
@@ -882,6 +919,8 @@ class Store:
             "last_strategy_run": self.latest_run("strategy"),
             "last_monitor_run": self.latest_run("monitor"),
             "last_after_close_run": self.latest_run("after_close"),
+            "paired_device_count": len(self.paired_devices()),
+            "notification_count": len(self.notifications_for()),
         }
 
     def upsert_live_session(self, row: dict[str, Any]) -> None:
@@ -1067,6 +1106,198 @@ class Store:
                     marked_at = excluded.marked_at
                 """,
                 rows,
+            )
+
+    def insert_pairing_challenge(self, row: dict[str, Any]) -> int:
+        with self.session() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO pairing_challenges (code_hash, expires_at, used, created_at)
+                VALUES (:code_hash, :expires_at, :used, :created_at)
+                """,
+                {**row, "used": 1 if row.get("used") else 0},
+            )
+            return int(cur.lastrowid)
+
+    def unused_pairing_challenges(self) -> list[dict[str, Any]]:
+        with self.session() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM pairing_challenges
+                WHERE used = 0
+                ORDER BY challenge_id DESC
+                """
+            ).fetchall()
+            return [dict(row) for row in rows]
+
+    def mark_pairing_challenge_used(self, challenge_id: int) -> None:
+        with self.session() as conn:
+            conn.execute(
+                "UPDATE pairing_challenges SET used = 1 WHERE challenge_id = ?",
+                (challenge_id,),
+            )
+
+    def insert_paired_device(self, row: dict[str, Any]) -> None:
+        with self.session() as conn:
+            conn.execute(
+                """
+                INSERT INTO paired_devices (
+                    device_id, device_name, secret_hash, fcm_token, created_at, last_seen_at, revoked
+                ) VALUES (
+                    :device_id, :device_name, :secret_hash, :fcm_token, :created_at, :last_seen_at, :revoked
+                )
+                """,
+                {**row, "revoked": 1 if row.get("revoked") else 0},
+            )
+
+    def paired_devices(self, *, include_revoked: bool = False) -> list[dict[str, Any]]:
+        with self.session() as conn:
+            if include_revoked:
+                rows = conn.execute("SELECT * FROM paired_devices ORDER BY created_at").fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM paired_devices WHERE revoked = 0 ORDER BY created_at"
+                ).fetchall()
+            parsed = []
+            for row in rows:
+                item = dict(row)
+                item["revoked"] = bool(item["revoked"])
+                parsed.append(item)
+            return parsed
+
+    def device_by_secret_hash(self, secret_hash: str) -> dict[str, Any] | None:
+        with self.session() as conn:
+            row = conn.execute(
+                "SELECT * FROM paired_devices WHERE secret_hash = ? AND revoked = 0",
+                (secret_hash,),
+            ).fetchone()
+            if row is None:
+                return None
+            item = dict(row)
+            item["revoked"] = bool(item["revoked"])
+            return item
+
+    def touch_device(self, device_id: str, last_seen_at: str, fcm_token: str | None = None) -> None:
+        with self.session() as conn:
+            if fcm_token is None:
+                conn.execute(
+                    "UPDATE paired_devices SET last_seen_at = ? WHERE device_id = ?",
+                    (last_seen_at, device_id),
+                )
+            else:
+                conn.execute(
+                    "UPDATE paired_devices SET last_seen_at = ?, fcm_token = ? WHERE device_id = ?",
+                    (last_seen_at, fcm_token, device_id),
+                )
+
+    def insert_notification(self, row: dict[str, Any]) -> int:
+        with self.session() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO notification_log (
+                    as_of_session, evaluation_id, symbol, strategy_id, dedupe_key,
+                    channel, status, reason, payload, created_at
+                ) VALUES (
+                    :as_of_session, :evaluation_id, :symbol, :strategy_id, :dedupe_key,
+                    :channel, :status, :reason, :payload, :created_at
+                )
+                """,
+                {
+                    **row,
+                    "payload": json.dumps(row.get("payload") or {}, sort_keys=True)
+                    if not isinstance(row.get("payload"), str)
+                    else row.get("payload"),
+                },
+            )
+            return int(cur.lastrowid)
+
+    def notifications_for(self, session_date: str | None = None) -> list[dict[str, Any]]:
+        with self.session() as conn:
+            if session_date is None:
+                rows = conn.execute(
+                    "SELECT * FROM notification_log ORDER BY notification_id"
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """
+                    SELECT * FROM notification_log
+                    WHERE as_of_session = ?
+                    ORDER BY notification_id
+                    """,
+                    (session_date,),
+                ).fetchall()
+            parsed = []
+            for row in rows:
+                item = dict(row)
+                item["payload"] = json.loads(item.get("payload") or "{}")
+                parsed.append(item)
+            return parsed
+
+    def sent_dedupe_keys(self, session_date: str | None = None) -> set[str]:
+        sent_status = {"logged", "sent", "fcm_sent"}
+        keys: set[str] = set()
+        for row in self.notifications_for(session_date):
+            if row.get("status") in sent_status:
+                keys.add(str(row["dedupe_key"]))
+        return keys
+
+    def mark_evaluation_phone_alert(self, evaluation_id: int) -> None:
+        with self.session() as conn:
+            conn.execute(
+                "UPDATE evaluations SET phone_alert = 1 WHERE evaluation_id = ?",
+                (evaluation_id,),
+            )
+
+    def strategy_run_for_session(self, session_date: str) -> dict[str, Any] | None:
+        with self.session() as conn:
+            row = conn.execute(
+                """
+                SELECT * FROM strategy_runs
+                WHERE as_of_session = ?
+                ORDER BY strategy_run_id DESC LIMIT 1
+                """,
+                (session_date,),
+            ).fetchone()
+            if row is None:
+                return None
+            run = dict(row)
+        run["versions"] = json.loads(run["versions"])
+        run["counts"] = json.loads(run["counts"])
+        run["evaluations"] = self.evaluations_for_run(run["strategy_run_id"])
+        return run
+
+    def evaluation(self, evaluation_id: int) -> dict[str, Any] | None:
+        with self.session() as conn:
+            row = conn.execute(
+                "SELECT * FROM evaluations WHERE evaluation_id = ?",
+                (evaluation_id,),
+            ).fetchone()
+            if row is None:
+                return None
+            item = dict(row)
+            item["payload"] = json.loads(item.get("payload") or "{}")
+            item["alert_eligible"] = bool(item["alert_eligible"])
+            item["phone_alert"] = bool(item["phone_alert"])
+            return item
+
+    def host_setting(self, key: str, default: str | None = None) -> str | None:
+        with self.session() as conn:
+            row = conn.execute(
+                "SELECT value FROM host_settings WHERE key = ?",
+                (key,),
+            ).fetchone()
+            if row is None:
+                return default
+            return str(row["value"])
+
+    def set_host_setting(self, key: str, value: str) -> None:
+        with self.session() as conn:
+            conn.execute(
+                """
+                INSERT INTO host_settings (key, value) VALUES (?, ?)
+                ON CONFLICT(key) DO UPDATE SET value = excluded.value
+                """,
+                (key, value),
             )
 
     def candles_for_session(self, instrument_key: str, interval: str, session_date: str) -> list[dict[str, Any]]:

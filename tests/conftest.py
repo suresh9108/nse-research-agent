@@ -15,6 +15,8 @@ def data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("NSE_AGENT_DB", str(tmp_path / "data" / "nse_research.db"))
     monkeypatch.delenv("UPSTOX_ACCESS_TOKEN", raising=False)
     monkeypatch.delenv("UPSTOX_TOKEN_FILE", raising=False)
+    monkeypatch.delenv("FCM_SERVICE_ACCOUNT_FILE", raising=False)
+    monkeypatch.delenv("FCM_PROJECT_ID", raising=False)
     return tmp_path / "data"
 
 

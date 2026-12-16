@@ -1,7 +1,7 @@
 """After-close evaluation and the daily scorecard.
 
 Incomplete sessions are operations failures. They are not scored as skill.
-No phone push in this step. No orders.
+Primary alerts dispatch after a complete evaluation. Stale or incomplete feeds mute them. No orders.
 """
 
 from __future__ import annotations
@@ -14,6 +14,8 @@ from typing import Any
 from nse_research_agent.clock import now_ist, to_ist_iso
 from nse_research_agent.config import Settings
 from nse_research_agent.feed_config import FEED_CONFIG, feed_versions
+from nse_research_agent.fcm import fcm_configured
+from nse_research_agent.notify import dispatch_primary_alerts
 from nse_research_agent.pipeline import PipelineError, run_pipeline
 from nse_research_agent.session import (
     SessionError,
@@ -75,12 +77,14 @@ def run_after_close(
             }
         else:
             session_result = run_session(store, settings, as_of=as_of, resolve=True)
+        dispatch = dispatch_primary_alerts(store, settings, as_of=as_of, persist=persist)
         scorecard = build_scorecard(
             store,
             as_of=as_of,
             session_status=status,
             incomplete_reasons=reasons,
             session_result=session_result,
+            dispatch=dispatch,
         )
         if persist:
             path = write_scorecard_file(settings, scorecard)
@@ -113,6 +117,7 @@ def build_scorecard(
     session_status: str,
     incomplete_reasons: list[str],
     session_result: dict[str, Any],
+    dispatch: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     session_iso = as_of.isoformat()
     live = store.live_session(session_iso) or {}
@@ -150,6 +155,14 @@ def build_scorecard(
         if idea.get("pnl_after_costs") is not None and idea.get("strategy_id") != "B0"
     )
     funnel = (pipeline or {}).get("counts") or {}
+    dispatch = dispatch or {}
+    dispatch_counts = dispatch.get("counts") or {}
+    alerts_sent = int(dispatch.get("alerts_sent") or dispatch_counts.get("alerts_sent") or 0)
+    duplicates_blocked = int(
+        dispatch.get("duplicates_blocked") or dispatch_counts.get("duplicates_blocked") or 0
+    )
+    muted = bool(dispatch.get("muted")) or session_status != "complete"
+    channel = "fcm" if fcm_configured() else "local_log"
     return {
         "as_of_session": session_iso,
         "session_status": session_status,
@@ -176,7 +189,7 @@ def build_scorecard(
             "screen_fail": funnel.get("screen_fail", counts.get("screen_fail", 0)),
             "screen_passers": funnel.get("screen_passers", counts.get("screen_passers", 0)),
             "full_evaluations": counts.get("full_evaluations", 0),
-            "alerts_pushed": 0,
+            "alerts_pushed": alerts_sent,
             "evaluations_logged": counts.get("evaluations_logged", 0),
         },
         "evaluations": {
@@ -186,9 +199,9 @@ def build_scorecard(
             "alert_eligible": counts.get("alert_eligible", 0),
             "cap_overflow": counts.get("cap_overflow", 0),
             "challenger_signals": counts.get("challenger_signals", 0),
-            "duplicates_blocked": 0,
-            "alerts_sent": 0,
-            "live_looking_alerts_muted": session_status != "complete",
+            "duplicates_blocked": duplicates_blocked,
+            "alerts_sent": alerts_sent,
+            "live_looking_alerts_muted": muted,
         },
         "resolutions": outcomes,
         "paper": {
@@ -213,7 +226,8 @@ def build_scorecard(
             "host_stayed_up": not bool(live.get("host_sleep")) and session_status == "complete",
             "losers_remain_visible": True,
             "no_live_alert_while_stale": True,
-            "phone_push": "deferred",
+            "phone_push": channel,
+            "alerts_muted": muted,
         },
         "orders": "disabled",
         "note": "Daily scorecard. Incomplete sessions are operations failures, not strategy results.",

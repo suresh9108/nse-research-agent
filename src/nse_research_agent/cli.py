@@ -9,7 +9,11 @@ from datetime import date, datetime
 import uvicorn
 
 from nse_research_agent.api import create_app
+from nse_research_agent.bind import BindError, require_private_bind
 from nse_research_agent.config import load_settings
+from nse_research_agent.fcm import fcm_configured
+from nse_research_agent.notify import dispatch_primary_alerts
+from nse_research_agent.pairing import pairing_state, start_pairing
 from nse_research_agent.history import (
     FixtureCandleClient,
     download_history,
@@ -267,6 +271,8 @@ def cmd_status(_: argparse.Namespace) -> int:
     store = Store(settings.db_path)
     payload = store.dump_status()
     payload["token_configured"] = token_configured()
+    payload["fcm_configured"] = fcm_configured()
+    payload["pairing"] = pairing_state(store)
     payload["orders"] = "disabled"
     _print(payload)
     return 0
@@ -274,19 +280,58 @@ def cmd_status(_: argparse.Namespace) -> int:
 
 def cmd_serve(_: argparse.Namespace) -> int:
     settings = load_settings()
+    try:
+        host = require_private_bind(settings.bind_host)
+    except BindError as exc:
+        return _fail(str(exc), 2)
     uvicorn.run(
         create_app(Store(settings.db_path)),
-        host=settings.bind_host,
+        host=host,
         port=settings.bind_port,
         log_level="info",
     )
     return 0
 
 
+def cmd_pair_start(_: argparse.Namespace) -> int:
+    settings = load_settings()
+    store = Store(settings.db_path)
+    _print(start_pairing(store, settings))
+    return 0
+
+
+def cmd_pair_status(_: argparse.Namespace) -> int:
+    settings = load_settings()
+    store = Store(settings.db_path)
+    _print(pairing_state(store))
+    return 0
+
+
+def cmd_dispatch_alerts(args: argparse.Namespace) -> int:
+    settings = load_settings()
+    store = Store(settings.db_path)
+    try:
+        as_of = date.fromisoformat(args.as_of) if args.as_of else None
+        if as_of is None:
+            live = store.latest_live_session()
+            run = store.latest_strategy_run()
+            if live:
+                as_of = date.fromisoformat(live["session_date"])
+            elif run:
+                as_of = date.fromisoformat(run["as_of_session"])
+            else:
+                return _fail("No session date is available for alert dispatch.", 1)
+        result = dispatch_primary_alerts(store, settings, as_of=as_of)
+    except Exception as exc:
+        return _fail(f"Alert dispatch failed: {type(exc).__name__}: {exc}", 1)
+    _print(result)
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="nse-agent",
-        description="Private NSE research agent. Universe funnel, live monitor, and paper ledger. No order placement.",
+        description="Private NSE research agent. Universe funnel, live monitor, paper ledger, and paired alerts. No order placement.",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -373,8 +418,21 @@ def build_parser() -> argparse.ArgumentParser:
     status = sub.add_parser("status", help="Show stored snapshot, history freshness, funnel counts, and ledger.")
     status.set_defaults(func=cmd_status)
 
-    serve = sub.add_parser("serve", help="Run the private FastAPI on localhost.")
+    serve = sub.add_parser("serve", help="Run the private FastAPI on localhost or a private LAN address.")
     serve.set_defaults(func=cmd_serve)
+
+    pair_start = sub.add_parser("pair-start", help="Print a one-time phone pairing code. Shown once.")
+    pair_start.set_defaults(func=cmd_pair_start)
+
+    pair_status = sub.add_parser("pair-status", help="Show pairing state without device secrets.")
+    pair_status.set_defaults(func=cmd_pair_status)
+
+    dispatch = sub.add_parser(
+        "dispatch-alerts",
+        help="Send or log deduped primary paper alerts for a closed session. No orders.",
+    )
+    dispatch.add_argument("--as-of", help="Closed session date YYYY-MM-DD.")
+    dispatch.set_defaults(func=cmd_dispatch_alerts)
     return parser
 
 
