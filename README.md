@@ -2,15 +2,20 @@
 
 Private personal NSE research and alert agent. **Alert-only.** This repository never places orders, never stores order credentials, and never talks to a broker order API.
 
-Step 1 is the data foundation:
+Step 1 is the data foundation. Step 2 is the universe funnel:
 
 - Official Upstox NSE instrument master ingest
 - Dated NSE cash snapshot (`EQ` series only)
 - Daily history download with rate-limit spacing
 - Gap marks (missing bars are recorded, never invented)
 - Freshness metadata (`source`, `as_of`, interval, delayed REST label)
+- Versioned broken and illiquid filters (`BROKEN@1.0.0`, `LIQUIDITY@1.0.0`)
+- Cheap screen of survivors (`SCREEN@1.0.0`)
+- Dated funnel counts, drop reasons, and a point-in-time file
 - Local SQLite store
-- FastAPI health and status on localhost
+- FastAPI health, status, and latest funnel on localhost
+
+There is no permanent 50-name watchlist. Survivors can be a large set. Strategies, alerts, Android, and the live WebSocket are later steps.
 
 This is research infrastructure, not investment advice.
 
@@ -41,13 +46,22 @@ If `py -3.12` is missing, install Python 3.12 from python.org and tick **Add pyt
 ```powershell
 pytest
 python -m nse_research_agent offline-bootstrap
+python -m nse_research_agent run-pipeline --as-of 2026-12-15
 python -m nse_research_agent status
 python -m nse_research_agent serve
 ```
 
-Then open `http://127.0.0.1:8000/health` and `http://127.0.0.1:8000/status`.
+Then open `http://127.0.0.1:8000/health`, `http://127.0.0.1:8000/status`, and `http://127.0.0.1:8000/universe/pipeline/latest`.
 
-Offline commands use committed fixtures. They do not call Upstox.
+Offline commands use committed fixtures. They do not call Upstox. `offline-bootstrap` loads the fixture cash list, fixture daily history, then dry-runs the funnel as of 2026-12-15.
+
+Starting filter defaults, frozen as version `1.0.0`:
+
+- Broken: missing or duplicate key, no history, last bar older than the as-of session, fewer than 51 closed bars, impossible OHLC, untrusted corporate action, or a feed gap in the 51-session lookback
+- Illiquid: last close below ₹20, median turnover of the last 20 sessions below ₹1 crore, fewer than 18 of the last 20 sessions with volume, or any zero-volume day in the last 5 sessions
+- Screen pass if the name could still fire a v1 rule: S1-shaped (close above a non-falling 50-day average), S2-shaped (close above yesterday's high or within 1% of it), C2-shaped (RSI(14) below 30, logging enabled), or an open paper idea
+
+The screen is looser than the full S1/S2 rules. Full strategy math is not in this step.
 
 ### Token ritual for live data
 
@@ -105,6 +119,7 @@ Default paths:
 
 - SQLite: `data/nse_research.db`
 - Downloaded instrument archive: `data/instruments/NSE.json.gz`
+- Point-in-time funnel files: `data/universe/pipeline-YYYY-MM-DD-<id>.json`
 
 Override with `NSE_AGENT_DATA_DIR` or `NSE_AGENT_DB`. `data/` is gitignored.
 
@@ -122,6 +137,7 @@ Binds to `127.0.0.1:8000` by default. Endpoints:
 - `GET /status`
 - `GET /universe/latest`
 - `GET /history/freshness`
+- `GET /universe/pipeline/latest`
 
 There is no order endpoint.
 

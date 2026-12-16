@@ -12,8 +12,8 @@ def create_app(store: Store | None = None) -> FastAPI:
     db = store or Store(settings.db_path)
     app = FastAPI(
         title="NSE Research Agent",
-        description="Private data foundation. Alert-only. No order placement.",
-        version="0.1.0",
+        description="Private universe funnel. Alert-only. No order placement.",
+        version="0.2.0",
     )
 
     @app.get("/health")
@@ -56,6 +56,29 @@ def create_app(store: Store | None = None) -> FastAPI:
         summary = db.history_summary()
         summary["freshness_note"] = "Historical candles are delayed REST data."
         return summary
+
+    @app.get("/universe/pipeline/latest")
+    def pipeline_latest() -> dict:
+        pipeline = db.latest_pipeline()
+        if pipeline is None:
+            return {"pipeline": None, "message": "No universe pipeline run stored yet."}
+        return {
+            "pipeline_id": pipeline["pipeline_id"],
+            "snapshot_id": pipeline["snapshot_id"],
+            "snapshot_date": pipeline["snapshot_date"],
+            "as_of_session": pipeline["as_of_session"],
+            "versions": {
+                "broken": pipeline["broken_filter_version"],
+                "liquidity": pipeline["liquidity_filter_version"],
+                "screen": pipeline["screen_version"],
+            },
+            "counts": pipeline["counts"],
+            "drop_counts": pipeline["drop_counts"],
+            "passers": pipeline["passers"],
+            "survivors": pipeline["survivors"],
+            "point_in_time_path": pipeline["point_in_time_path"],
+            "orders": "disabled",
+        }
 
     return app
 

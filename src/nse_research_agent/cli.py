@@ -16,6 +16,7 @@ from nse_research_agent.history import (
     live_history_client,
 )
 from nse_research_agent.instruments import ingest_instruments
+from nse_research_agent.pipeline import PipelineError, run_pipeline
 from nse_research_agent.redact import redact_text
 from nse_research_agent.store import Store
 from nse_research_agent.token import TokenError, require_live_token, token_configured
@@ -97,15 +98,41 @@ def cmd_offline_bootstrap(args: argparse.Namespace) -> int:
     settings = load_settings()
     store = Store(settings.db_path)
     ingest = ingest_instruments(store, settings, live=False)
+    to_date = date.fromisoformat(args.to_date) if args.to_date else None
     history = download_history(
         store,
         settings,
         FixtureCandleClient(settings.fixture_dir / "daily_history.json"),
         live=False,
         from_date=date.fromisoformat(args.from_date) if args.from_date else None,
-        to_date=date.fromisoformat(args.to_date) if args.to_date else None,
+        to_date=to_date,
     )
-    _print({"ingest": ingest, "history": history, "mode": "offline"})
+    pipeline = run_pipeline(store, settings, as_of=to_date)
+    _print({"ingest": ingest, "history": history, "pipeline": pipeline, "mode": "offline"})
+    return 0
+
+
+def cmd_pipeline(args: argparse.Namespace) -> int:
+    settings = load_settings()
+    store = Store(settings.db_path)
+    try:
+        as_of = date.fromisoformat(args.as_of) if args.as_of else None
+        paper = [item.strip() for item in (args.open_paper or "").split(",") if item.strip()]
+        untrusted = [
+            item.strip() for item in (args.untrusted_ca or "").split(",") if item.strip()
+        ]
+        result = run_pipeline(
+            store,
+            settings,
+            as_of=as_of,
+            open_paper_symbols=paper,
+            untrusted_corporate_actions=untrusted,
+        )
+    except PipelineError as exc:
+        return _fail(str(exc), 1)
+    except Exception as exc:
+        return _fail(f"Universe pipeline failed: {type(exc).__name__}: {exc}", 1)
+    _print(result)
     return 0
 
 
@@ -133,7 +160,7 @@ def cmd_serve(_: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="nse-agent",
-        description="Private NSE research data foundation. No order placement.",
+        description="Private NSE research agent. Universe funnel. No order placement.",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -151,12 +178,28 @@ def build_parser() -> argparse.ArgumentParser:
     history.add_argument("--to-date")
     history.set_defaults(func=cmd_history)
 
-    bootstrap = sub.add_parser("offline-bootstrap", help="Fixture ingest plus fixture history. No token required.")
+    bootstrap = sub.add_parser(
+        "offline-bootstrap",
+        help="Fixture ingest, fixture history, and universe pipeline dry-run. No token required.",
+    )
     bootstrap.add_argument("--from-date", default="2026-09-01")
     bootstrap.add_argument("--to-date", default="2026-12-15")
     bootstrap.set_defaults(func=cmd_offline_bootstrap)
 
-    status = sub.add_parser("status", help="Show stored snapshot and history freshness.")
+    pipeline = sub.add_parser(
+        "run-pipeline",
+        help="Drop broken and illiquid names, then screen survivors from stored history.",
+    )
+    pipeline.add_argument("--as-of", help="Closed session date YYYY-MM-DD. Defaults from stored history.")
+    pipeline.add_argument("--open-paper", default="", help="Comma-separated symbols with an open paper idea.")
+    pipeline.add_argument(
+        "--untrusted-ca",
+        default="",
+        help="Comma-separated symbols with an untrusted corporate action.",
+    )
+    pipeline.set_defaults(func=cmd_pipeline)
+
+    status = sub.add_parser("status", help="Show stored snapshot, history freshness, and funnel counts.")
     status.set_defaults(func=cmd_status)
 
     serve = sub.add_parser("serve", help="Run the private FastAPI on localhost.")

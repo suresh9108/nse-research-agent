@@ -100,6 +100,37 @@ CREATE TABLE IF NOT EXISTS ingest_runs (
     status TEXT NOT NULL,
     detail TEXT
 );
+
+CREATE TABLE IF NOT EXISTS pipeline_runs (
+    pipeline_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    snapshot_id INTEGER NOT NULL,
+    snapshot_date TEXT NOT NULL,
+    as_of_session TEXT NOT NULL,
+    broken_filter_version TEXT NOT NULL,
+    liquidity_filter_version TEXT NOT NULL,
+    screen_version TEXT NOT NULL,
+    cash_count INTEGER NOT NULL,
+    broken_count INTEGER NOT NULL,
+    illiquid_count INTEGER NOT NULL,
+    survivor_count INTEGER NOT NULL,
+    screen_fail_count INTEGER NOT NULL,
+    passer_count INTEGER NOT NULL,
+    point_in_time_path TEXT,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (snapshot_id) REFERENCES universe_snapshots(snapshot_id)
+);
+
+CREATE TABLE IF NOT EXISTS pipeline_outcomes (
+    pipeline_id INTEGER NOT NULL,
+    instrument_key TEXT NOT NULL,
+    trading_symbol TEXT NOT NULL,
+    stage TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    reasons TEXT NOT NULL,
+    detail TEXT,
+    PRIMARY KEY (pipeline_id, instrument_key),
+    FOREIGN KEY (pipeline_id) REFERENCES pipeline_runs(pipeline_id)
+);
 """
 
 
@@ -323,6 +354,19 @@ class Store:
                 row,
             )
 
+    def gaps_for(self, instrument_key: str, interval: str) -> list[dict[str, Any]]:
+        with self.session() as conn:
+            rows = conn.execute(
+                """
+                SELECT instrument_key, interval, missing_date, reason, marked_at
+                FROM candle_gaps
+                WHERE instrument_key = ? AND interval = ?
+                ORDER BY missing_date
+                """,
+                (instrument_key, interval),
+            ).fetchall()
+            return [dict(row) for row in rows]
+
     def candles_for(self, instrument_key: str, interval: str) -> list[dict[str, Any]]:
         with self.session() as conn:
             rows = conn.execute(
@@ -383,9 +427,108 @@ class Store:
                 ).fetchone()
             return dict(row) if row else None
 
+    def insert_pipeline_run(self, run: dict[str, Any], outcomes: list[dict[str, Any]]) -> int:
+        with self.session() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO pipeline_runs (
+                    snapshot_id, snapshot_date, as_of_session, broken_filter_version,
+                    liquidity_filter_version, screen_version, cash_count, broken_count,
+                    illiquid_count, survivor_count, screen_fail_count, passer_count,
+                    point_in_time_path, created_at
+                ) VALUES (
+                    :snapshot_id, :snapshot_date, :as_of_session, :broken_filter_version,
+                    :liquidity_filter_version, :screen_version, :cash_count, :broken_count,
+                    :illiquid_count, :survivor_count, :screen_fail_count, :passer_count,
+                    :point_in_time_path, :created_at
+                )
+                """,
+                run,
+            )
+            pipeline_id = int(cur.lastrowid)
+            conn.executemany(
+                """
+                INSERT INTO pipeline_outcomes (
+                    pipeline_id, instrument_key, trading_symbol, stage, reason, reasons, detail
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                [
+                    (
+                        pipeline_id,
+                        row["instrument_key"],
+                        row["trading_symbol"],
+                        row["stage"],
+                        row["reason"],
+                        json.dumps(row.get("reasons") or [row["reason"]]),
+                        json.dumps(row.get("detail") or {}, sort_keys=True),
+                    )
+                    for row in outcomes
+                ],
+            )
+            return pipeline_id
+
+    def set_pipeline_path(self, pipeline_id: int, path: str) -> None:
+        with self.session() as conn:
+            conn.execute(
+                "UPDATE pipeline_runs SET point_in_time_path = ? WHERE pipeline_id = ?",
+                (path, pipeline_id),
+            )
+
+    def latest_pipeline(self) -> dict[str, Any] | None:
+        with self.session() as conn:
+            row = conn.execute(
+                "SELECT * FROM pipeline_runs ORDER BY pipeline_id DESC LIMIT 1"
+            ).fetchone()
+            if row is None:
+                return None
+            pipeline = dict(row)
+            outcomes = conn.execute(
+                """
+                SELECT instrument_key, trading_symbol, stage, reason, reasons, detail
+                FROM pipeline_outcomes
+                WHERE pipeline_id = ?
+                ORDER BY trading_symbol
+                """,
+                (pipeline["pipeline_id"],),
+            ).fetchall()
+            parsed = []
+            for item in outcomes:
+                record = dict(item)
+                record["reasons"] = json.loads(record["reasons"])
+                record["detail"] = json.loads(record["detail"] or "{}")
+                parsed.append(record)
+            pipeline["outcomes"] = parsed
+            pipeline["counts"] = {
+                "cash_loaded": pipeline["cash_count"],
+                "broken_dropped": pipeline["broken_count"],
+                "illiquid_dropped": pipeline["illiquid_count"],
+                "survivors": pipeline["survivor_count"],
+                "screen_fail": pipeline["screen_fail_count"],
+                "screen_passers": pipeline["passer_count"],
+            }
+            drop_counts: dict[str, dict[str, int]] = {}
+            for item in parsed:
+                if item["stage"] == "passer":
+                    continue
+                drop_counts.setdefault(item["stage"], {})
+                drop_counts[item["stage"]][item["reason"]] = (
+                    drop_counts[item["stage"]].get(item["reason"], 0) + 1
+                )
+            pipeline["drop_counts"] = drop_counts
+            pipeline["passers"] = [
+                item["trading_symbol"] for item in parsed if item["stage"] == "passer"
+            ]
+            pipeline["survivors"] = [
+                item["trading_symbol"]
+                for item in parsed
+                if item["stage"] in {"screen_fail", "passer"}
+            ]
+            return pipeline
+
     def dump_status(self) -> dict[str, Any]:
         snapshot = self.latest_snapshot()
         history = self.history_summary()
+        pipeline = self.latest_pipeline()
         if snapshot:
             snapshot = {
                 key: snapshot[key]
@@ -402,12 +545,29 @@ class Store:
                 )
             }
         history_public = {key: history[key] for key in history if key != "rows"}
+        pipeline_public = None
+        if pipeline:
+            pipeline_public = {
+                "pipeline_id": pipeline["pipeline_id"],
+                "snapshot_id": pipeline["snapshot_id"],
+                "snapshot_date": pipeline["snapshot_date"],
+                "as_of_session": pipeline["as_of_session"],
+                "broken_filter_version": pipeline["broken_filter_version"],
+                "liquidity_filter_version": pipeline["liquidity_filter_version"],
+                "screen_version": pipeline["screen_version"],
+                "counts": pipeline["counts"],
+                "drop_counts": pipeline["drop_counts"],
+                "point_in_time_path": pipeline["point_in_time_path"],
+                "created_at": pipeline["created_at"],
+            }
         return {
             "instrument_count": self.instrument_count(),
             "snapshot": snapshot,
             "history": history_public,
+            "pipeline": pipeline_public,
             "last_instrument_run": self.latest_run("instruments"),
             "last_history_run": self.latest_run("history"),
+            "last_pipeline_run": self.latest_run("pipeline"),
         }
 
 

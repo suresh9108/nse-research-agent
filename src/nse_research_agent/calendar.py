@@ -48,3 +48,16 @@ def expected_sessions(start: date, end: date) -> list[date]:
             days.append(current)
         current += timedelta(days=1)
     return days
+
+
+def last_session_on_or_before(day: date) -> date:
+    current = day
+    for _ in range(370):
+        if is_expected_session(current):
+            return current
+        current -= timedelta(days=1)
+    raise ValueError(f"No NSE cash session found on or before {day.isoformat()}.")
+
+
+def previous_session(day: date) -> date:
+    return last_session_on_or_before(day - timedelta(days=1))

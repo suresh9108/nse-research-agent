@@ -26,5 +26,13 @@ def test_status_after_offline_bootstrap(store: Store, data_dir) -> None:
     freshness = client.get("/history/freshness").json()
     assert freshness["symbols_with_history"] == 48
     assert freshness["freshness"] == "delayed_rest"
+    pipeline = client.get("/universe/pipeline/latest").json()
+    assert pipeline["counts"]["cash_loaded"] == 48
+    assert pipeline["counts"]["broken_dropped"] == 2
+    assert pipeline["counts"]["illiquid_dropped"] == 4
+    assert pipeline["counts"]["survivors"] == 42
+    assert pipeline["counts"]["screen_passers"] == 41
+    assert pipeline["versions"]["liquidity"] == "LIQUIDITY@1.0.0"
+    assert pipeline["orders"] == "disabled"
     paths = [route.path for route in client.app.routes]
     assert not any("order" in path for path in paths)

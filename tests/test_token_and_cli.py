@@ -48,6 +48,10 @@ def test_live_cli_fails_without_token(data_dir: Path, capsys: pytest.CaptureFixt
     history_captured = capsys.readouterr()
     assert history_code == 2
     assert "UPSTOX_ACCESS_TOKEN" in history_captured.err
+    pipeline_code = main(["run-pipeline"])
+    pipeline_captured = capsys.readouterr()
+    assert pipeline_code == 1
+    assert "snapshot" in pipeline_captured.err.lower()
 
 
 def test_live_cli_never_prints_token(
@@ -74,7 +78,10 @@ def test_offline_bootstrap_needs_no_token(data_dir: Path, capsys: pytest.Capture
     assert code == 0
     assert '"kept_count": 48' in captured.out
     assert '"symbols": 48' in captured.out
+    assert '"screen_passers": 41' in captured.out
+    assert '"broken_dropped": 2' in captured.out
     status = main(["status"])
     status_out = capsys.readouterr().out
     assert status == 0
     assert '"token_configured": false' in status_out
+    assert '"screen_passers": 41' in status_out
