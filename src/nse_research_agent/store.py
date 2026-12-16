@@ -1248,6 +1248,11 @@ class Store:
                 (evaluation_id,),
             )
 
+    def strategy_run_count(self) -> int:
+        with self.session() as conn:
+            row = conn.execute("SELECT COUNT(*) AS n FROM strategy_runs").fetchone()
+            return int(row["n"] if row is not None else 0)
+
     def strategy_run_for_session(self, session_date: str) -> dict[str, Any] | None:
         with self.session() as conn:
             row = conn.execute(

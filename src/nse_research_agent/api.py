@@ -44,7 +44,7 @@ def create_app(store: Store | None = None) -> FastAPI:
     app = FastAPI(
         title="NSE Research Agent",
         description="Private universe funnel, paper ledger, and paired phone API. Alert-only. No order placement.",
-        version="0.5.0",
+        version="0.7.0",
     )
 
     def require_device(

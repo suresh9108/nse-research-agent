@@ -15,7 +15,7 @@ from nse_research_agent.history import FixtureCandleClient, download_history
 from nse_research_agent.instruments import ingest_instruments
 from nse_research_agent.pairing import start_pairing
 from nse_research_agent.pipeline import run_pipeline
-from nse_research_agent.session import replay_window
+from nse_research_agent.session import walk_window
 from nse_research_agent.store import Store
 
 
@@ -94,7 +94,7 @@ def test_phone_routes_require_pairing(store: Store, data_dir: Path) -> None:
 def test_paired_phone_reads_screens_after_replay(store: Store, data_dir: Path) -> None:
     settings = load_settings()
     _bootstrap(store)
-    replay_window(store, settings, start=REPLAY_START, through=SESSION)
+    walk_window(store, settings, start=REPLAY_START, through=SESSION)
     secret = _pair(store)
     client = TestClient(create_app(store))
     headers = {"Authorization": f"Bearer {secret}"}

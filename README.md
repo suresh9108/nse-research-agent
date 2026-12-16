@@ -28,11 +28,13 @@ Step 1 is the data foundation. Step 2 is the universe funnel. Step 3 is strategi
 - Deduped primary S1/S2 paper alerts. Challengers, NO TRADE, duplicates, and stale feeds stay off the lock screen
 - FCM only when host credentials and a paired device token exist. Otherwise a local notification log
 
-There is no permanent 50-name watchlist. Survivors can be a large set. Challengers stay silent. Step 6 is the private Android dashboard in `android/`.
+There is no permanent 50-name watchlist. Survivors can be a large set. Challengers stay silent. Step 6 is the private Android dashboard in `android/`. Step 7 is hardening: replay honesty, a stale-feed drill, ledger export, and frozen versions.
 
 This is research infrastructure, not investment advice.
 
 Step 6 adds a private Kotlin / Jetpack Compose APK: pairing, Home funnel, signals, signal detail, history including losers, paper performance, daily report, and settings / health. The phone caches the last good read. If the host is down it shows **agent unreachable**. Stale feeds grey the cards. Empty funnel, empty signals, and empty history have their own states. There are no order buttons.
+
+Step 7 does not start the 20-day paper clock. See [docs/app-ready-checklist.md](docs/app-ready-checklist.md) and [VERSIONS.md](VERSIONS.md).
 
 ## What you need
 
@@ -63,7 +65,11 @@ pytest
 python -m nse_research_agent offline-bootstrap
 python -m nse_research_agent run-pipeline --as-of 2026-12-15
 python -m nse_research_agent run-session --as-of 2026-12-15
+python -m nse_research_agent record-window --from 2026-11-25 --through 2026-12-15
 python -m nse_research_agent replay-session --from 2026-11-25 --through 2026-12-15
+python -m nse_research_agent export-ledger
+python -m nse_research_agent stale-feed-drill --as-of 2026-11-25
+python -m nse_research_agent versions
 python -m nse_research_agent monitor --offline --as-of 2026-12-15
 python -m nse_research_agent after-close --offline --as-of 2026-12-15
 python -m nse_research_agent scorecard
@@ -75,7 +81,7 @@ python -m nse_research_agent serve
 
 Then open `http://127.0.0.1:8000/health`. Host-local operator reads stay on localhost: `/status`, `/universe/pipeline/latest`, `/ledger/latest`, `/paper/latest`, `/feed/latest`, `/scorecard/latest`. The phone uses the paired `/v1` routes after exchanging the pairing code.
 
-Offline commands use committed fixtures or a simulated LTPC tape. They do not call Upstox. `offline-bootstrap` loads the fixture cash list, fixture daily history, then dry-runs the funnel as of 2026-12-15. `run-session` evaluates passers. `replay-session` walks a stored window and diffs a recompute. `monitor --offline` replays simulated ticks for the passer set and builds closed candles. `after-close` marks the session complete or incomplete, writes the daily scorecard, and dispatches primary alerts when the feed is healthy. `dispatch-alerts` can also write the local notification log for a stored session.
+Offline commands use committed fixtures or a simulated LTPC tape. They do not call Upstox. `offline-bootstrap` loads the fixture cash list, fixture daily history, then dry-runs the funnel as of 2026-12-15. `run-session` evaluates passers. `record-window` stores evaluations for each session in a window. `replay-session` recomputes stored candles and diffs the stored log, card prices, and alerts. It does not rewrite the ledger. Missing stored sessions are a failure. `export-ledger` writes JSON and CSV, including losers and expiries. `stale-feed-drill` runs a simulated silent name past the stale rule and checks that live-looking alerts stay muted. `monitor --offline` replays simulated ticks for the passer set and builds closed candles. `after-close` marks the session complete or incomplete, writes the daily scorecard, and dispatches primary alerts when the feed is healthy. `dispatch-alerts` can also write the local notification log for a stored session.
 
 Starting filter defaults, frozen as version `1.0.0`:
 
@@ -258,6 +264,9 @@ Push: without FCM the host writes a local notification log. After pairing, the a
 - Private bind only. Pair the phone. Do not put the engine on the public internet
 - Private use only. Do not redistribute broker quotes
 - Android shows no order buttons and stores no order credentials
+- Replay diffs the stored ledger. It does not invent a new one
+- Export is the operator record. Do not ask a model what the ledger contains
+- The 20-day paper clock stays off until the app-ready checklist is true
 
 ## Tests
 

@@ -21,6 +21,7 @@ from nse_research_agent.strategies import DECISION_BUY, STRATEGY_CONFIG
 
 
 PRIMARY_STRATEGIES = {"S1", "S2"}
+SENT_STATUSES = {"logged", "sent", "fcm_sent"}
 FOOTER = "Paper research record. The app will not place an order."
 LOCK_FOOTER = "No order will be placed."
 REQUIRED_FIELDS = (
@@ -139,8 +140,10 @@ def feed_mutes_alerts(store: Store, session: str) -> tuple[bool, str]:
         return True, "session_incomplete"
     if live.get("host_sleep"):
         return True, "host_sleep"
+    if int(live.get("stale_symbol_count") or 0) > 0:
+        return True, "stale_feed"
     reasons = live.get("incomplete_reasons") or []
-    if any(item in {"socket_down", "feed_unhealthy", "stale_feed"} for item in reasons):
+    if any(item in {"socket_down", "feed_unhealthy", "stale_feed", "stale_symbols_at_close"} for item in reasons):
         return True, "stale_feed"
     return False, ""
 

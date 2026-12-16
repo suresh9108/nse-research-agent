@@ -266,9 +266,10 @@ def run_pipeline(
     broken_rules: BrokenFilter = BROKEN_FILTER,
     liquidity_rules: LiquidityFilter = LIQUIDITY_FILTER,
     screen_rules: ScreenConfig = SCREEN_CONFIG,
+    persist: bool = True,
 ) -> dict[str, Any]:
     started = to_ist_iso(now_ist())
-    run_id = store.start_run("pipeline", "offline", started)
+    run_id = store.start_run("pipeline", "offline", started) if persist else None
     try:
         snapshot = store.latest_snapshot()
         if snapshot is None:
@@ -377,37 +378,40 @@ def run_pipeline(
             ),
         }
         created_at = to_ist_iso(now_ist())
-        pipeline_id = store.insert_pipeline_run(
-            {
-                "snapshot_id": snapshot["snapshot_id"],
-                "snapshot_date": snapshot["snapshot_date"],
-                "as_of_session": session.isoformat(),
-                "broken_filter_version": broken_rules.version,
-                "liquidity_filter_version": liquidity_rules.version,
-                "screen_version": screen_rules.version,
-                "cash_count": counts["cash_loaded"],
-                "broken_count": counts["broken_dropped"],
-                "illiquid_count": counts["illiquid_dropped"],
-                "survivor_count": counts["survivors"],
-                "screen_fail_count": counts["screen_fail"],
-                "passer_count": counts["screen_passers"],
-                "point_in_time_path": None,
-                "created_at": created_at,
-            },
-            outcomes,
-        )
-        point_path = write_point_in_time_file(
-            settings,
-            pipeline_id=pipeline_id,
-            snapshot=snapshot,
-            as_of=session,
-            counts=counts,
-            drop_counts=drop_counts,
-            outcomes=outcomes,
-            versions=versions_payload(broken_rules, liquidity_rules, screen_rules),
-            created_at=created_at,
-        )
-        store.set_pipeline_path(pipeline_id, str(point_path))
+        pipeline_id = None
+        point_path = None
+        if persist:
+            pipeline_id = store.insert_pipeline_run(
+                {
+                    "snapshot_id": snapshot["snapshot_id"],
+                    "snapshot_date": snapshot["snapshot_date"],
+                    "as_of_session": session.isoformat(),
+                    "broken_filter_version": broken_rules.version,
+                    "liquidity_filter_version": liquidity_rules.version,
+                    "screen_version": screen_rules.version,
+                    "cash_count": counts["cash_loaded"],
+                    "broken_count": counts["broken_dropped"],
+                    "illiquid_count": counts["illiquid_dropped"],
+                    "survivor_count": counts["survivors"],
+                    "screen_fail_count": counts["screen_fail"],
+                    "passer_count": counts["screen_passers"],
+                    "point_in_time_path": None,
+                    "created_at": created_at,
+                },
+                outcomes,
+            )
+            point_path = write_point_in_time_file(
+                settings,
+                pipeline_id=pipeline_id,
+                snapshot=snapshot,
+                as_of=session,
+                counts=counts,
+                drop_counts=drop_counts,
+                outcomes=outcomes,
+                versions=versions_payload(broken_rules, liquidity_rules, screen_rules),
+                created_at=created_at,
+            )
+            store.set_pipeline_path(pipeline_id, str(point_path))
         result = {
             "pipeline_id": pipeline_id,
             "snapshot_id": snapshot["snapshot_id"],
@@ -420,17 +424,20 @@ def run_pipeline(
             },
             "counts": counts,
             "drop_counts": drop_counts,
-            "point_in_time_path": str(point_path),
+            "point_in_time_path": str(point_path) if point_path else None,
             "reject_sample": sample_rejects(outcomes),
             "passers": [
                 row["trading_symbol"] for row in outcomes if row["stage"] == STAGE_PASSER
             ],
+            "outcomes": outcomes,
             "orders": "disabled",
         }
-        store.finish_run(run_id, "ok", to_ist_iso(now_ist()), json_detail(result["counts"]))
+        if persist and run_id is not None:
+            store.finish_run(run_id, "ok", to_ist_iso(now_ist()), json_detail(result["counts"]))
         return result
     except Exception as exc:
-        store.finish_run(run_id, "error", to_ist_iso(now_ist()), type(exc).__name__)
+        if persist and run_id is not None:
+            store.finish_run(run_id, "error", to_ist_iso(now_ist()), type(exc).__name__)
         raise
 
 

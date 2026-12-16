@@ -22,6 +22,7 @@ from nse_research_agent.paper import STATUS_CLOSED, STATUS_OPEN, STATUS_PENDING
 from nse_research_agent.store import Store
 from nse_research_agent.strategies import STRATEGY_CONFIG, strategy_versions
 from nse_research_agent.token import token_configured
+from nse_research_agent.versions import frozen_versions
 
 
 BANNER = "Laptop analyzes. Phone alerts. You trade manually. This app never places orders."
@@ -392,8 +393,12 @@ def settings_payload(store: Store) -> dict[str, Any]:
             "strategies": strategy_versions(STRATEGY_CONFIG),
             "feed": feed_versions(),
             "costs": COST_MODEL.version,
+            "c1": frozen_versions()["c1"],
+            "c2": frozen_versions()["c2"],
+            "freeze_note": frozen_versions()["freeze_note"],
         },
         "versions_read_only": True,
+        "paper_clock_started": False,
         "orders": "disabled",
         "footer": FOOTER,
     }

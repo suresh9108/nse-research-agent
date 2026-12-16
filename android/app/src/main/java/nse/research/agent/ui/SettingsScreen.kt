@@ -122,7 +122,9 @@ private fun versionLines(versions: JsonObject?): List<String> {
     lines += "Universe ${broken ?: "—"} · ${liquidity ?: "—"} · ${screen ?: "—"}"
     lines += "S1 ${(strategies?.get("s1_version") as? JsonPrimitive)?.contentOrNull ?: "—"}"
     lines += "S2 ${(strategies?.get("s2_version") as? JsonPrimitive)?.contentOrNull ?: "—"}"
-    lines += "C2 ${(strategies?.get("c2_version") as? JsonPrimitive)?.contentOrNull ?: "—"}"
+    lines += "C2 ${(strategies?.get("c2_version") as? JsonPrimitive)?.contentOrNull ?: "—"} · silent"
+    val c1 = versions["c1"] as? JsonObject
+    lines += "C1 ${(c1?.get("status") as? JsonPrimitive)?.contentOrNull ?: "deferred"}"
     lines += "Feed ${(feed?.get("version") as? JsonPrimitive)?.contentOrNull ?: "—"}"
     lines += "Costs ${(versions["costs"] as? JsonPrimitive)?.contentOrNull ?: "—"}"
     return lines

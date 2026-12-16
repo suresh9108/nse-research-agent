@@ -25,7 +25,9 @@ from nse_research_agent.pipeline import (
     resolve_as_of,
     run_pipeline,
 )
+from nse_research_agent.notify import SENT_STATUSES
 from nse_research_agent.store import Store, json_detail
+from nse_research_agent.versions import frozen_versions
 from nse_research_agent.strategies import (
     DECISION_BUY,
     DECISION_HOLD,
@@ -155,8 +157,10 @@ def evaluate_passers(
     keys = open_keys if open_keys is not None else open_idea_keys(store)
     payloads: list[dict[str, Any]] = []
     session_iso = session.isoformat()
-    latest = store.latest_pipeline()
-    outcomes = latest["outcomes"] if latest else []
+    outcomes = pipeline.get("outcomes")
+    if outcomes is None:
+        latest = store.latest_pipeline()
+        outcomes = latest["outcomes"] if latest else []
     seen: set[str] = set()
     candidates = [item for item in outcomes if item["stage"] == STAGE_PASSER]
     outcome_by_key = {item["instrument_key"]: item for item in outcomes}
@@ -497,6 +501,40 @@ def _open_symbols_from_ideas(ideas: list[dict[str, Any]]) -> list[str]:
     return symbols
 
 
+def _seed_ideas_before(
+    store: Store,
+    start_session: date,
+    *,
+    model: CostModel = COST_MODEL,
+) -> list[dict[str, Any]]:
+    """Rebuild paper ideas opened before the replay window, then advance them to the day before start."""
+    seeded: list[dict[str, Any]] = []
+    for idea in store.paper_ideas():
+        signal = str(idea.get("signal_session") or "")
+        if not signal or signal >= start_session.isoformat():
+            continue
+        payload = dict(idea.get("payload") or {})
+        if not payload.get("session"):
+            payload["session"] = signal
+        if not payload.get("strategy_id"):
+            payload["strategy_id"] = idea.get("strategy_id")
+        if not payload.get("strategy_version"):
+            payload["strategy_version"] = idea.get("strategy_version")
+        if not payload.get("symbol"):
+            payload["symbol"] = idea.get("trading_symbol")
+        if not payload.get("instrument_key"):
+            payload["instrument_key"] = idea.get("instrument_key")
+        seeded.append(new_idea_from_signal(payload, idea.get("evaluation_id")))
+    if not seeded:
+        return []
+    first = min(date.fromisoformat(str(idea["signal_session"])) for idea in seeded)
+    prior = [session for session in expected_sessions(first, start_session) if session < start_session]
+    ideas = seeded
+    for session in prior:
+        ideas = resolve_open_ideas(store, session, model=model, persist=False, ideas=ideas)
+    return ideas
+
+
 def simulate_window(
     store: Store,
     settings: Settings,
@@ -510,19 +548,19 @@ def simulate_window(
     start_session = last_session_on_or_before(start)
     end_session = last_session_on_or_before(through)
     sessions = expected_sessions(start_session, end_session)
-    ideas: list[dict[str, Any]] = []
+    ideas: list[dict[str, Any]] = _seed_ideas_before(store, start_session, model=model)
     evaluations: list[dict[str, Any]] = []
     for session in sessions:
         ideas = resolve_open_ideas(store, session, model=model, persist=False, ideas=ideas)
-        run_pipeline(
+        pipeline = run_pipeline(
             store,
             settings,
             as_of=session,
             open_paper_symbols=_open_symbols_from_ideas(ideas),
+            persist=False,
         )
-        pipeline = store.latest_pipeline()
-        if pipeline is None:
-            raise SessionError("Replay pipeline did not persist.")
+        if not pipeline.get("outcomes"):
+            raise SessionError("Replay pipeline produced no outcomes.")
         payloads = evaluate_passers(
             store,
             pipeline,
@@ -537,6 +575,189 @@ def simulate_window(
     return evaluations
 
 
+def stored_window_evaluations(store: Store, sessions: list[date]) -> tuple[list[dict[str, Any]], list[str]]:
+    stored: list[dict[str, Any]] = []
+    missing: list[str] = []
+    for session in sessions:
+        run = store.strategy_run_for_session(session.isoformat())
+        if run is None:
+            missing.append(session.isoformat())
+            continue
+        stored.extend(run.get("evaluations") or [])
+    return stored, missing
+
+
+def candle_price_mismatches(store: Store, evaluations: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    mismatches: list[dict[str, Any]] = []
+    for row in evaluations:
+        if row.get("strategy_id") not in {"S1", "S2", "C2", "B0"}:
+            continue
+        payload = row.get("payload") or {}
+        price = payload.get("last_closed_price")
+        if price is None:
+            continue
+        session = str(row.get("as_of_session") or payload.get("session") or "")
+        key = row.get("instrument_key") or payload.get("instrument_key")
+        if not session or not key:
+            mismatches.append(
+                {
+                    "kind": "missing_identity",
+                    "symbol": row.get("trading_symbol"),
+                    "strategy_id": row.get("strategy_id"),
+                    "session": session,
+                }
+            )
+            continue
+        bars = [
+            item
+            for item in store.candles_for(str(key), INTERVAL_DAILY)
+            if str(item.get("bar_start"))[:10] == session
+        ]
+        if not bars:
+            mismatches.append(
+                {
+                    "kind": "missing_candle",
+                    "symbol": row.get("trading_symbol"),
+                    "strategy_id": row.get("strategy_id"),
+                    "session": session,
+                    "card_price": price,
+                }
+            )
+            continue
+        close = float(bars[-1]["close"])
+        if abs(close - float(price)) > 1e-6:
+            mismatches.append(
+                {
+                    "kind": "price_mismatch",
+                    "symbol": row.get("trading_symbol"),
+                    "strategy_id": row.get("strategy_id"),
+                    "session": session,
+                    "card_price": float(price),
+                    "candle_close": close,
+                    "source": bars[-1].get("source"),
+                    "freshness": bars[-1].get("freshness"),
+                }
+            )
+        if str(payload.get("freshness_label") or "") == "live" and str(bars[-1].get("freshness")) != "live":
+            mismatches.append(
+                {
+                    "kind": "rest_labeled_live",
+                    "symbol": row.get("trading_symbol"),
+                    "session": session,
+                    "freshness_label": payload.get("freshness_label"),
+                    "candle_freshness": bars[-1].get("freshness"),
+                }
+            )
+    return mismatches
+
+
+def alert_honesty_diffs(store: Store, sessions: list[date], evaluations: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    diffs: list[dict[str, Any]] = []
+    by_session: dict[str, list[dict[str, Any]]] = {}
+    for row in evaluations:
+        by_session.setdefault(str(row.get("as_of_session")), []).append(row)
+    for session in sessions:
+        session_iso = session.isoformat()
+        notes = store.notifications_for(session_iso)
+        sent = [row for row in notes if row.get("status") in SENT_STATUSES]
+        evals = by_session.get(session_iso) or []
+        eval_keys = {
+            (
+                str(row.get("trading_symbol") or (row.get("payload") or {}).get("symbol") or ""),
+                str(row.get("strategy_id") or ""),
+            )
+            for row in evals
+            if row.get("decision") == DECISION_BUY and row.get("strategy_id") in {"S1", "S2"}
+        }
+        live = store.live_session(session_iso) or {}
+        stale = (
+            live.get("status") != "complete"
+            or bool(live.get("host_sleep"))
+            or int(live.get("stale_symbol_count") or 0) > 0
+        ) if live else False
+        for note in sent:
+            strategy_id = str(note.get("strategy_id") or "")
+            symbol = str(note.get("symbol") or "")
+            if strategy_id not in {"S1", "S2"}:
+                diffs.append(
+                    {
+                        "side": "unexplained_alert",
+                        "reason": "non_primary_alert",
+                        "session": session_iso,
+                        "symbol": symbol,
+                        "strategy_id": strategy_id,
+                    }
+                )
+                continue
+            if (symbol, strategy_id) not in eval_keys:
+                diffs.append(
+                    {
+                        "side": "unexplained_alert",
+                        "reason": "alert_without_primary_buy",
+                        "session": session_iso,
+                        "symbol": symbol,
+                        "strategy_id": strategy_id,
+                    }
+                )
+            if stale:
+                diffs.append(
+                    {
+                        "side": "unexplained_alert",
+                        "reason": "alert_while_feed_unhealthy",
+                        "session": session_iso,
+                        "symbol": symbol,
+                        "strategy_id": strategy_id,
+                    }
+                )
+        for row in evals:
+            if row.get("strategy_id") == "C2" and row.get("phone_alert"):
+                diffs.append(
+                    {
+                        "side": "unexplained_alert",
+                        "reason": "challenger_phone_alert",
+                        "session": session_iso,
+                        "symbol": row.get("trading_symbol"),
+                        "strategy_id": "C2",
+                    }
+                )
+    return diffs
+
+
+def loser_honesty(store: Store) -> dict[str, Any]:
+    ideas = [idea for idea in store.paper_ideas() if idea.get("strategy_id") != "B0"]
+    closed = [idea for idea in ideas if idea.get("status") == STATUS_CLOSED]
+    missing_outcome = [idea.get("idea_id") for idea in closed if not idea.get("outcome")]
+    losers = [idea for idea in closed if idea.get("outcome") == "HIT_SL"]
+    expired = [idea for idea in closed if idea.get("outcome") == "EXPIRED"]
+    return {
+        "closed_ideas": len(closed),
+        "loser_count": len(losers),
+        "expired_count": len(expired),
+        "missing_outcome_ids": missing_outcome,
+        "losers_remain_visible": not missing_outcome,
+        "losers": [
+            {
+                "idea_id": idea.get("idea_id"),
+                "symbol": idea.get("trading_symbol"),
+                "strategy_id": idea.get("strategy_id"),
+                "outcome": idea.get("outcome"),
+                "pnl_after_costs": idea.get("pnl_after_costs"),
+            }
+            for idea in losers
+        ],
+        "expired": [
+            {
+                "idea_id": idea.get("idea_id"),
+                "symbol": idea.get("trading_symbol"),
+                "strategy_id": idea.get("strategy_id"),
+                "outcome": idea.get("outcome"),
+                "pnl_after_costs": idea.get("pnl_after_costs"),
+            }
+            for idea in expired
+        ],
+    }
+
+
 def replay_window(
     store: Store,
     settings: Settings,
@@ -546,32 +767,53 @@ def replay_window(
     config: StrategyConfig = STRATEGY_CONFIG,
     model: CostModel = COST_MODEL,
 ) -> dict[str, Any]:
-    stored_before = store.latest_strategy_run()
-    window = walk_window(store, settings, start=start, through=through, config=config, model=model, persist=True)
-    stored_evals: list[dict[str, Any]] = []
-    after_id = stored_before["strategy_run_id"] if stored_before else 0
-    with store.session() as conn:
-        run_rows = conn.execute(
-            "SELECT strategy_run_id FROM strategy_runs WHERE strategy_run_id > ? ORDER BY strategy_run_id",
-            (after_id,),
-        ).fetchall()
-    for row in run_rows:
-        stored_evals.extend(store.evaluations_for_run(int(row["strategy_run_id"])))
-
+    start_session = last_session_on_or_before(start)
+    end_session = last_session_on_or_before(through)
+    sessions = expected_sessions(start_session, end_session)
+    if not sessions:
+        raise SessionError("No NSE cash sessions in the requested window.")
+    stored_evals, missing = stored_window_evaluations(store, sessions)
+    if missing:
+        raise SessionError(
+            "Replay needs stored evaluations for every session in the window. Missing: "
+            + ", ".join(missing)
+            + ". Run record-window or run-session first."
+        )
+    runs_before = store.strategy_run_count()
+    ideas_before = len(store.paper_ideas())
     replay_evals = simulate_window(
         store, settings, start=start, through=through, config=config, model=model
     )
     stored_strategy = [row for row in stored_evals if row["strategy_id"] in {"S1", "S2", "C2", "B0"}]
     diffs = diff_evaluations(stored_strategy, replay_evals)
+    price_mismatches = candle_price_mismatches(store, stored_strategy)
+    alert_diffs = alert_honesty_diffs(store, sessions, stored_evals)
+    losers = loser_honesty(store)
+    runs_after = store.strategy_run_count()
+    ideas_after = len(store.paper_ideas())
+    ledger_rewritten = runs_after != runs_before or ideas_after != ideas_before
+    honesty_ok = (
+        not diffs
+        and not price_mismatches
+        and not alert_diffs
+        and losers["losers_remain_visible"]
+        and not ledger_rewritten
+    )
+    last_run = store.strategy_run_for_session(end_session.isoformat())
     result = {
-        "start_session": window["start_session"],
-        "through_session": window["through_session"],
-        "sessions": window["sessions"],
+        "start_session": start_session.isoformat(),
+        "through_session": end_session.isoformat(),
+        "sessions": [item.isoformat() for item in sessions],
         "stored_evaluations": len(stored_strategy),
         "replay_evaluations": len(replay_evals),
         "diff": diffs,
-        "diff_empty": not diffs,
-        "counts": (window.get("last_session") or {}).get("counts"),
+        "price_mismatches": price_mismatches,
+        "alert_diffs": alert_diffs,
+        "losers": losers,
+        "ledger_rewritten": ledger_rewritten,
+        "diff_empty": honesty_ok,
+        "counts": (last_run or {}).get("counts"),
+        "versions": frozen_versions(),
         "ideas": [
             {
                 "idea_id": idea.get("idea_id"),
@@ -585,7 +827,10 @@ def replay_window(
         ],
         "alerts_pushed": 0,
         "orders": "disabled",
-        "note": "Replay recomputes stored candles. Challengers stay silent. No orders.",
+        "note": (
+            "Replay recomputes stored candles and diffs the stored log, alerts, "
+            "and card prices. It does not rewrite the ledger. Challengers stay silent. No orders."
+        ),
     }
     path = write_replay_file(settings, result)
     result["replay_path"] = str(path)

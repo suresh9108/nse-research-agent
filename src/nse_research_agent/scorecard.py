@@ -224,14 +224,54 @@ def build_scorecard(
         },
         "checks": {
             "host_stayed_up": not bool(live.get("host_sleep")) and session_status == "complete",
-            "losers_remain_visible": True,
-            "no_live_alert_while_stale": True,
+            "losers_remain_visible": _losers_remain_visible(ideas),
+            "no_live_alert_while_stale": _no_live_alert_while_stale(
+                store, session_iso, session_status, live, alerts_sent
+            ),
             "phone_push": channel,
             "alerts_muted": muted,
         },
         "orders": "disabled",
         "note": "Daily scorecard. Incomplete sessions are operations failures, not strategy results.",
     }
+
+
+def _losers_remain_visible(ideas: list[dict[str, Any]]) -> bool:
+    closed = [
+        idea
+        for idea in ideas
+        if idea.get("status") == "CLOSED" and idea.get("strategy_id") != "B0"
+    ]
+    for idea in closed:
+        if idea.get("outcome") not in {
+            "HIT_T1",
+            "HIT_SL",
+            "INVALIDATED",
+            "EXPIRED",
+            "UNSCORED_DATA",
+        }:
+            return False
+    return True
+
+
+def _no_live_alert_while_stale(
+    store: Store,
+    session_iso: str,
+    session_status: str,
+    live: dict[str, Any],
+    alerts_sent: int,
+) -> bool:
+    stale = (
+        session_status != "complete"
+        or bool(live.get("host_sleep"))
+        or int(live.get("stale_symbol_count") or 0) > 0
+    )
+    if not stale:
+        return True
+    if alerts_sent:
+        return False
+    sent = {"logged", "sent", "fcm_sent"}
+    return not any(row.get("status") in sent for row in store.notifications_for(session_iso))
 
 
 def write_scorecard_file(settings: Settings, scorecard: dict[str, Any]) -> Path:

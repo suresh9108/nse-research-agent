@@ -5,6 +5,7 @@ import json
 import os
 import sys
 from datetime import date, datetime
+from pathlib import Path
 
 import uvicorn
 
@@ -32,7 +33,10 @@ from nse_research_agent.monitor import (
     synthetic_session_events,
 )
 from nse_research_agent.scorecard import ScorecardError, run_after_close
-from nse_research_agent.session import SessionError, replay_window, run_session
+from nse_research_agent.drill import DrillError, run_stale_feed_drill
+from nse_research_agent.export import export_ledger
+from nse_research_agent.session import SessionError, replay_window, run_session, walk_window
+from nse_research_agent.versions import frozen_versions
 from nse_research_agent.store import Store
 from nse_research_agent.token import TokenError, require_live_token, token_configured
 
@@ -167,6 +171,24 @@ def cmd_session(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_record_window(args: argparse.Namespace) -> int:
+    settings = load_settings()
+    store = Store(settings.db_path)
+    try:
+        start = date.fromisoformat(args.start)
+        through = date.fromisoformat(args.through) if args.through else start
+        result = walk_window(store, settings, start=start, through=through, persist=True)
+    except (PipelineError, SessionError) as exc:
+        return _fail(str(exc), 1)
+    except Exception as exc:
+        return _fail(f"Record window failed: {type(exc).__name__}: {exc}", 1)
+    slim = {key: result[key] for key in result if key not in {"window_evaluations", "ideas", "last_session"}}
+    slim["evaluation_count"] = len(result.get("window_evaluations") or [])
+    slim["idea_count"] = len(result.get("ideas") or [])
+    _print(slim)
+    return 0
+
+
 def cmd_replay(args: argparse.Namespace) -> int:
     settings = load_settings()
     store = Store(settings.db_path)
@@ -180,6 +202,42 @@ def cmd_replay(args: argparse.Namespace) -> int:
         return _fail(f"Replay failed: {type(exc).__name__}: {exc}", 1)
     _print(result)
     return 0 if result.get("diff_empty") else 1
+
+
+def cmd_export(args: argparse.Namespace) -> int:
+    settings = load_settings()
+    store = Store(settings.db_path)
+    try:
+        out_dir = Path(args.out) if args.out else None
+        result = export_ledger(store, settings, out_dir=out_dir)
+    except Exception as exc:
+        return _fail(f"Ledger export failed: {type(exc).__name__}: {exc}", 1)
+    _print(result)
+    return 0
+
+
+def cmd_stale_drill(args: argparse.Namespace) -> int:
+    settings = load_settings()
+    store = Store(settings.db_path)
+    try:
+        as_of = date.fromisoformat(args.as_of) if args.as_of else None
+        if as_of is None:
+            pipeline = store.latest_pipeline()
+            if pipeline is None:
+                return _fail("No session date is available for the stale-feed drill.", 1)
+            as_of = date.fromisoformat(pipeline["as_of_session"])
+        result = run_stale_feed_drill(store, settings, as_of=as_of)
+    except (DrillError, PipelineError) as exc:
+        return _fail(str(exc), 1)
+    except Exception as exc:
+        return _fail(f"Stale-feed drill failed: {type(exc).__name__}: {exc}", 1)
+    _print(result)
+    return 0 if result.get("passed") else 1
+
+
+def cmd_versions(_: argparse.Namespace) -> int:
+    _print(frozen_versions())
+    return 0
 
 
 def cmd_monitor(args: argparse.Namespace) -> int:
@@ -382,13 +440,38 @@ def build_parser() -> argparse.ArgumentParser:
     )
     session.set_defaults(func=cmd_session)
 
+    record = sub.add_parser(
+        "record-window",
+        help="Walk stored history and persist evaluations for each session. No token required.",
+    )
+    record.add_argument("--from", dest="start", required=True, help="First session YYYY-MM-DD.")
+    record.add_argument("--through", help="Last session YYYY-MM-DD. Defaults to --from.")
+    record.set_defaults(func=cmd_record_window)
+
     replay = sub.add_parser(
         "replay-session",
-        help="Walk a stored fixture or history window, then recompute and diff. No token required.",
+        help="Recompute stored candles and diff against the stored log and alerts. Does not rewrite the ledger.",
     )
     replay.add_argument("--from", dest="start", required=True, help="First session YYYY-MM-DD.")
     replay.add_argument("--through", help="Last session YYYY-MM-DD. Defaults to --from.")
     replay.set_defaults(func=cmd_replay)
+
+    export = sub.add_parser(
+        "export-ledger",
+        help="Write JSON and CSV of evaluations, paper ideas, alerts, and scorecards. No secrets.",
+    )
+    export.add_argument("--out", help="Optional output directory. Defaults under the data dir.")
+    export.set_defaults(func=cmd_export)
+
+    drill = sub.add_parser(
+        "stale-feed-drill",
+        help="Simulated stale-feed drill. Confirms live-looking alerts stay muted. No token required.",
+    )
+    drill.add_argument("--as-of", help="Session date YYYY-MM-DD.")
+    drill.set_defaults(func=cmd_stale_drill)
+
+    versions = sub.add_parser("versions", help="Print frozen universe, strategy, feed, and cost versions.")
+    versions.set_defaults(func=cmd_versions)
 
     monitor = sub.add_parser(
         "monitor",

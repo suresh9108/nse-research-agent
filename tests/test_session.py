@@ -7,7 +7,7 @@ from nse_research_agent.cli import main
 from nse_research_agent.config import load_settings
 from nse_research_agent.history import FixtureCandleClient, download_history
 from nse_research_agent.instruments import ingest_instruments
-from nse_research_agent.session import replay_window, run_session
+from nse_research_agent.session import replay_window, run_session, walk_window
 from nse_research_agent.store import Store
 
 
@@ -70,7 +70,14 @@ def test_session_logs_every_passer_including_no_trade(store: Store, data_dir: Pa
 def test_replay_fixture_window_diff_is_empty(store: Store, data_dir: Path) -> None:
     settings = load_settings()
     _bootstrap(store)
+    walk_window(store, settings, start=REPLAY_START, through=TO_DATE)
+    runs_before = store.strategy_run_count()
     result = replay_window(store, settings, start=REPLAY_START, through=TO_DATE)
+    assert store.strategy_run_count() == runs_before
+    assert result["ledger_rewritten"] is False
+    assert result["price_mismatches"] == []
+    assert result["alert_diffs"] == []
+    assert result["losers"]["losers_remain_visible"] is True
     assert result["diff_empty"] is True, result["diff"][:10]
     assert result["stored_evaluations"] == result["replay_evaluations"]
     assert result["alerts_pushed"] == 0
@@ -101,8 +108,15 @@ def test_cli_session_and_replay_need_no_token(data_dir: Path, capsys) -> None:
     assert session_code == 0
     assert '"alerts_pushed": 0' in session_out.out
     assert '"orders": "disabled"' in session_out.out
+    missing = main(["replay-session", "--from", "2026-12-14", "--through", "2026-12-15"])
+    missing_out = capsys.readouterr()
+    assert missing == 1
+    assert "Missing:" in missing_out.err
+    assert main(["record-window", "--from", "2026-12-14", "--through", "2026-12-15"]) == 0
+    capsys.readouterr()
     replay_code = main(["replay-session", "--from", "2026-12-14", "--through", "2026-12-15"])
     replay_out = capsys.readouterr()
     assert replay_code == 0
     assert '"diff_empty": true' in replay_out.out
+    assert '"ledger_rewritten": false' in replay_out.out
     assert "UPSTOX_ACCESS_TOKEN" not in replay_out.out
