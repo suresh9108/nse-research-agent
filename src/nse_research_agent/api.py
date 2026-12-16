@@ -12,8 +12,8 @@ def create_app(store: Store | None = None) -> FastAPI:
     db = store or Store(settings.db_path)
     app = FastAPI(
         title="NSE Research Agent",
-        description="Private universe funnel. Alert-only. No order placement.",
-        version="0.2.0",
+        description="Private universe funnel and paper ledger. Alert-only. No order placement.",
+        version="0.3.0",
     )
 
     @app.get("/health")
@@ -77,6 +77,53 @@ def create_app(store: Store | None = None) -> FastAPI:
             "passers": pipeline["passers"],
             "survivors": pipeline["survivors"],
             "point_in_time_path": pipeline["point_in_time_path"],
+            "orders": "disabled",
+        }
+
+    @app.get("/ledger/latest")
+    def ledger_latest() -> dict:
+        run = db.latest_strategy_run()
+        if run is None:
+            return {"strategy_run": None, "message": "No strategy session stored yet.", "orders": "disabled"}
+        evaluations = [
+            {
+                "symbol": row["trading_symbol"],
+                "strategy_id": row["strategy_id"],
+                "decision": row["decision"],
+                "reason": row["reason"],
+                "alert_eligible": row["alert_eligible"],
+                "phone_alert": False,
+            }
+            for row in run["evaluations"]
+        ]
+        return {
+            "strategy_run_id": run["strategy_run_id"],
+            "as_of_session": run["as_of_session"],
+            "through_session": run["through_session"],
+            "versions": run["versions"],
+            "counts": run["counts"],
+            "evaluations": evaluations,
+            "alerts_pushed": 0,
+            "orders": "disabled",
+        }
+
+    @app.get("/paper/latest")
+    def paper_latest() -> dict:
+        ideas = db.paper_ideas()
+        return {
+            "ideas": [
+                {
+                    "idea_id": idea["idea_id"],
+                    "symbol": idea["trading_symbol"],
+                    "strategy_id": idea["strategy_id"],
+                    "status": idea["status"],
+                    "outcome": idea["outcome"],
+                    "pnl_after_costs": idea["pnl_after_costs"],
+                    "paper_only": True,
+                }
+                for idea in ideas
+            ],
+            "label": "paper-only",
             "orders": "disabled",
         }
 

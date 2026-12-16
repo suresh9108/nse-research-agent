@@ -131,6 +131,65 @@ CREATE TABLE IF NOT EXISTS pipeline_outcomes (
     PRIMARY KEY (pipeline_id, instrument_key),
     FOREIGN KEY (pipeline_id) REFERENCES pipeline_runs(pipeline_id)
 );
+
+CREATE TABLE IF NOT EXISTS strategy_runs (
+    strategy_run_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    pipeline_id INTEGER,
+    as_of_session TEXT NOT NULL,
+    through_session TEXT,
+    mode TEXT NOT NULL,
+    versions TEXT NOT NULL,
+    counts TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS evaluations (
+    evaluation_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    strategy_run_id INTEGER NOT NULL,
+    as_of_session TEXT NOT NULL,
+    instrument_key TEXT,
+    trading_symbol TEXT,
+    stage TEXT NOT NULL,
+    strategy_id TEXT NOT NULL,
+    strategy_version TEXT,
+    decision TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    alert_eligible INTEGER NOT NULL,
+    phone_alert INTEGER NOT NULL,
+    payload TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (strategy_run_id) REFERENCES strategy_runs(strategy_run_id)
+);
+
+CREATE TABLE IF NOT EXISTS paper_ideas (
+    idea_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    evaluation_id INTEGER,
+    strategy_run_id INTEGER,
+    strategy_id TEXT NOT NULL,
+    strategy_version TEXT,
+    parent_strategy_id TEXT,
+    trading_symbol TEXT NOT NULL,
+    instrument_key TEXT NOT NULL,
+    signal_session TEXT NOT NULL,
+    status TEXT NOT NULL,
+    side TEXT NOT NULL,
+    planned_entry REAL,
+    stop REAL,
+    t1 REAL,
+    horizon_days INTEGER,
+    fill_session TEXT,
+    fill_price REAL,
+    quantity REAL,
+    exit_session TEXT,
+    exit_price REAL,
+    outcome TEXT,
+    outcome_reason TEXT,
+    pnl_after_costs REAL,
+    r_multiple REAL,
+    holding_days INTEGER,
+    payload TEXT NOT NULL,
+    FOREIGN KEY (evaluation_id) REFERENCES evaluations(evaluation_id)
+);
 """
 
 
@@ -525,10 +584,185 @@ class Store:
             ]
             return pipeline
 
+    def insert_strategy_run(self, run: dict[str, Any]) -> int:
+        with self.session() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO strategy_runs (
+                    pipeline_id, as_of_session, through_session, mode, versions, counts, created_at
+                ) VALUES (
+                    :pipeline_id, :as_of_session, :through_session, :mode, :versions, :counts, :created_at
+                )
+                """,
+                run,
+            )
+            return int(cur.lastrowid)
+
+    def insert_evaluations(self, strategy_run_id: int, rows: list[dict[str, Any]], created_at: str) -> list[int]:
+        ids: list[int] = []
+        with self.session() as conn:
+            for row in rows:
+                cur = conn.execute(
+                    """
+                    INSERT INTO evaluations (
+                        strategy_run_id, as_of_session, instrument_key, trading_symbol, stage,
+                        strategy_id, strategy_version, decision, reason, alert_eligible,
+                        phone_alert, payload, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        strategy_run_id,
+                        row["as_of_session"],
+                        row.get("instrument_key"),
+                        row.get("trading_symbol"),
+                        row["stage"],
+                        row["strategy_id"],
+                        row.get("strategy_version"),
+                        row["decision"],
+                        row["reason"],
+                        1 if row.get("alert_eligible") else 0,
+                        1 if row.get("phone_alert") else 0,
+                        json.dumps(row.get("payload") or {}, sort_keys=True),
+                        created_at,
+                    ),
+                )
+                ids.append(int(cur.lastrowid))
+        return ids
+
+    def insert_paper_idea(self, idea: dict[str, Any]) -> int:
+        with self.session() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO paper_ideas (
+                    evaluation_id, strategy_run_id, strategy_id, strategy_version, parent_strategy_id,
+                    trading_symbol, instrument_key, signal_session, status, side, planned_entry,
+                    stop, t1, horizon_days, fill_session, fill_price, quantity, exit_session,
+                    exit_price, outcome, outcome_reason, pnl_after_costs, r_multiple, holding_days, payload
+                ) VALUES (
+                    :evaluation_id, :strategy_run_id, :strategy_id, :strategy_version, :parent_strategy_id,
+                    :trading_symbol, :instrument_key, :signal_session, :status, :side, :planned_entry,
+                    :stop, :t1, :horizon_days, :fill_session, :fill_price, :quantity, :exit_session,
+                    :exit_price, :outcome, :outcome_reason, :pnl_after_costs, :r_multiple, :holding_days, :payload
+                )
+                """,
+                {
+                    **idea,
+                    "payload": json.dumps(idea.get("payload") or {}, sort_keys=True)
+                    if not isinstance(idea.get("payload"), str)
+                    else idea.get("payload"),
+                },
+            )
+            return int(cur.lastrowid)
+
+    def update_paper_idea(self, idea_id: int, idea: dict[str, Any]) -> None:
+        with self.session() as conn:
+            conn.execute(
+                """
+                UPDATE paper_ideas SET
+                    status = ?, fill_price = ?, quantity = ?, stop = ?, t1 = ?,
+                    exit_session = ?, exit_price = ?, outcome = ?, outcome_reason = ?,
+                    pnl_after_costs = ?, r_multiple = ?, holding_days = ?, payload = ?
+                WHERE idea_id = ?
+                """,
+                (
+                    idea["status"],
+                    idea.get("fill_price"),
+                    idea.get("quantity"),
+                    idea.get("stop"),
+                    idea.get("t1"),
+                    idea.get("exit_session"),
+                    idea.get("exit_price"),
+                    idea.get("outcome"),
+                    idea.get("outcome_reason"),
+                    idea.get("pnl_after_costs"),
+                    idea.get("r_multiple"),
+                    idea.get("holding_days"),
+                    json.dumps(idea.get("payload") or {}, sort_keys=True)
+                    if not isinstance(idea.get("payload"), str)
+                    else idea.get("payload"),
+                    idea_id,
+                ),
+            )
+
+    def open_paper_ideas(self) -> list[dict[str, Any]]:
+        with self.session() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM paper_ideas
+                WHERE status IN ('PENDING_FILL', 'OPEN')
+                ORDER BY idea_id
+                """
+            ).fetchall()
+            return [self._parse_idea(row) for row in rows]
+
+    def paper_ideas(self, strategy_run_id: int | None = None) -> list[dict[str, Any]]:
+        with self.session() as conn:
+            if strategy_run_id is None:
+                rows = conn.execute("SELECT * FROM paper_ideas ORDER BY idea_id").fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM paper_ideas WHERE strategy_run_id = ? ORDER BY idea_id",
+                    (strategy_run_id,),
+                ).fetchall()
+            return [self._parse_idea(row) for row in rows]
+
+    def _parse_idea(self, row: sqlite3.Row) -> dict[str, Any]:
+        idea = dict(row)
+        idea["payload"] = json.loads(idea.get("payload") or "{}")
+        return idea
+
+    def evaluations_for_run(self, strategy_run_id: int) -> list[dict[str, Any]]:
+        with self.session() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM evaluations
+                WHERE strategy_run_id = ?
+                ORDER BY evaluation_id
+                """,
+                (strategy_run_id,),
+            ).fetchall()
+            parsed = []
+            for row in rows:
+                item = dict(row)
+                item["payload"] = json.loads(item.get("payload") or "{}")
+                item["alert_eligible"] = bool(item["alert_eligible"])
+                item["phone_alert"] = bool(item["phone_alert"])
+                parsed.append(item)
+            return parsed
+
+    def latest_strategy_run(self) -> dict[str, Any] | None:
+        with self.session() as conn:
+            row = conn.execute(
+                "SELECT * FROM strategy_runs ORDER BY strategy_run_id DESC LIMIT 1"
+            ).fetchone()
+            if row is None:
+                return None
+            run = dict(row)
+        run["versions"] = json.loads(run["versions"])
+        run["counts"] = json.loads(run["counts"])
+        run["evaluations"] = self.evaluations_for_run(run["strategy_run_id"])
+        run["ideas"] = self.paper_ideas()
+        return run
+
+    def strategy_run(self, strategy_run_id: int) -> dict[str, Any] | None:
+        with self.session() as conn:
+            row = conn.execute(
+                "SELECT * FROM strategy_runs WHERE strategy_run_id = ?",
+                (strategy_run_id,),
+            ).fetchone()
+            if row is None:
+                return None
+            run = dict(row)
+        run["versions"] = json.loads(run["versions"])
+        run["counts"] = json.loads(run["counts"])
+        run["evaluations"] = self.evaluations_for_run(strategy_run_id)
+        return run
+
     def dump_status(self) -> dict[str, Any]:
         snapshot = self.latest_snapshot()
         history = self.history_summary()
         pipeline = self.latest_pipeline()
+        strategy_run = self.latest_strategy_run()
         if snapshot:
             snapshot = {
                 key: snapshot[key]
@@ -560,14 +794,27 @@ class Store:
                 "point_in_time_path": pipeline["point_in_time_path"],
                 "created_at": pipeline["created_at"],
             }
+        strategy_public = None
+        if strategy_run:
+            strategy_public = {
+                "strategy_run_id": strategy_run["strategy_run_id"],
+                "as_of_session": strategy_run["as_of_session"],
+                "through_session": strategy_run["through_session"],
+                "mode": strategy_run["mode"],
+                "versions": strategy_run["versions"],
+                "counts": strategy_run["counts"],
+                "created_at": strategy_run["created_at"],
+            }
         return {
             "instrument_count": self.instrument_count(),
             "snapshot": snapshot,
             "history": history_public,
             "pipeline": pipeline_public,
+            "strategy_run": strategy_public,
             "last_instrument_run": self.latest_run("instruments"),
             "last_history_run": self.latest_run("history"),
             "last_pipeline_run": self.latest_run("pipeline"),
+            "last_strategy_run": self.latest_run("strategy"),
         }
 
 

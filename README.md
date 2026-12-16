@@ -2,7 +2,7 @@
 
 Private personal NSE research and alert agent. **Alert-only.** This repository never places orders, never stores order credentials, and never talks to a broker order API.
 
-Step 1 is the data foundation. Step 2 is the universe funnel:
+Step 1 is the data foundation. Step 2 is the universe funnel. Step 3 is strategies and the paper ledger:
 
 - Official Upstox NSE instrument master ingest
 - Dated NSE cash snapshot (`EQ` series only)
@@ -12,10 +12,14 @@ Step 1 is the data foundation. Step 2 is the universe funnel:
 - Versioned broken and illiquid filters (`BROKEN@1.0.0`, `LIQUIDITY@1.0.0`)
 - Cheap screen of survivors (`SCREEN@1.0.0`)
 - Dated funnel counts, drop reasons, and a point-in-time file
+- Daily S1 trend continuation and S2 prior-day high break (`S1@1.0.0`, `S2@1.0.0`)
+- Silent C2 RSI challenger (`C2@1.0.0`) and B0 naive hold baseline (`B0@1.0.0`)
+- Paper fills, costs, outcome labels, and a ledger of every evaluation including NO TRADE
+- Replay of a stored session with a diff against the recomputed log
 - Local SQLite store
-- FastAPI health, status, and latest funnel on localhost
+- FastAPI health, status, funnel, ledger, and paper on localhost
 
-There is no permanent 50-name watchlist. Survivors can be a large set. Strategies, alerts, Android, and the live WebSocket are later steps.
+There is no permanent 50-name watchlist. Survivors can be a large set. Challengers stay silent. Phone alerts, Android, and the live WebSocket are later steps.
 
 This is research infrastructure, not investment advice.
 
@@ -47,13 +51,15 @@ If `py -3.12` is missing, install Python 3.12 from python.org and tick **Add pyt
 pytest
 python -m nse_research_agent offline-bootstrap
 python -m nse_research_agent run-pipeline --as-of 2026-12-15
+python -m nse_research_agent run-session --as-of 2026-12-15
+python -m nse_research_agent replay-session --from 2026-11-25 --through 2026-12-15
 python -m nse_research_agent status
 python -m nse_research_agent serve
 ```
 
-Then open `http://127.0.0.1:8000/health`, `http://127.0.0.1:8000/status`, and `http://127.0.0.1:8000/universe/pipeline/latest`.
+Then open `http://127.0.0.1:8000/health`, `http://127.0.0.1:8000/status`, `http://127.0.0.1:8000/universe/pipeline/latest`, `http://127.0.0.1:8000/ledger/latest`, and `http://127.0.0.1:8000/paper/latest`.
 
-Offline commands use committed fixtures. They do not call Upstox. `offline-bootstrap` loads the fixture cash list, fixture daily history, then dry-runs the funnel as of 2026-12-15.
+Offline commands use committed fixtures. They do not call Upstox. `offline-bootstrap` loads the fixture cash list, fixture daily history, then dry-runs the funnel as of 2026-12-15. `run-session` evaluates passers. `replay-session` walks a stored window and diffs a recompute.
 
 Starting filter defaults, frozen as version `1.0.0`:
 
@@ -61,7 +67,17 @@ Starting filter defaults, frozen as version `1.0.0`:
 - Illiquid: last close below ₹20, median turnover of the last 20 sessions below ₹1 crore, fewer than 18 of the last 20 sessions with volume, or any zero-volume day in the last 5 sessions
 - Screen pass if the name could still fire a v1 rule: S1-shaped (close above a non-falling 50-day average), S2-shaped (close above yesterday's high or within 1% of it), C2-shaped (RSI(14) below 30, logging enabled), or an open paper idea
 
-The screen is looser than the full S1/S2 rules. Full strategy math is not in this step.
+The screen is looser than the full S1/S2 rules. Full strategy math runs only on passers.
+
+Starting strategy defaults, frozen as version `1.0.0`:
+
+- S1: 50-day average rising and close above it; pullback in the last 5 sessions that tags the 20-day without a close below the 50-day; close back above the 20-day; volume at least the 20-day average. Stop is the wider of the pullback low and 1.5×ATR, max risk 4%. Target 2R. Horizon 10 sessions.
+- S2: close above the 50-day; close above yesterday's high; volume at least 1.5× the 20-day average; range not more than 2.5×ATR. Stop below the breakout day's low. Skip the fill if the next open is more than 0.5×ATR above the breakout close. Horizon 5 sessions.
+- C2 (silent): prior RSI(14) below 30, RSI turns up, regime not a close below a falling 50-day. Target 1.5R. Horizon 5. Logged, never a phone alert.
+- B0: for each primary BUY, a naive same-horizon hold after the same costs.
+- Paper: decision on the closed bar; entry next session open plus 0.05% slippage; 0.20% illustrative round-trip cost; same-bar stop and target assume the stop first; gap through the stop fills at the open.
+- Outcome labels: `HIT_T1`, `HIT_SL`, `INVALIDATED`, `EXPIRED`, `UNSCORED_DATA`.
+- Daily primary cap is 5. Overflow stays in the ledger. Step 3 pushes no phone alerts.
 
 ### Token ritual for live data
 
@@ -138,6 +154,8 @@ Binds to `127.0.0.1:8000` by default. Endpoints:
 - `GET /universe/latest`
 - `GET /history/freshness`
 - `GET /universe/pipeline/latest`
+- `GET /ledger/latest`
+- `GET /paper/latest`
 
 There is no order endpoint.
 

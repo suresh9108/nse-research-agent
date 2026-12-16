@@ -312,7 +312,8 @@ def run_pipeline(
                 continue
 
             illiquid_reasons = classify_illiquid(bars, liquidity_rules)
-            if illiquid_reasons:
+            paper_hit = symbol in paper or key in paper
+            if illiquid_reasons and not paper_hit:
                 outcomes.append(
                     {
                         "instrument_key": key,

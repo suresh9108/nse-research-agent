@@ -61,3 +61,12 @@ def last_session_on_or_before(day: date) -> date:
 
 def previous_session(day: date) -> date:
     return last_session_on_or_before(day - timedelta(days=1))
+
+
+def next_session(day: date) -> date:
+    current = day + timedelta(days=1)
+    for _ in range(370):
+        if is_expected_session(current):
+            return current
+        current += timedelta(days=1)
+    raise ValueError(f"No NSE cash session found after {day.isoformat()}.")

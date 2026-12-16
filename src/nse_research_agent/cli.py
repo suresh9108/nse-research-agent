@@ -18,6 +18,7 @@ from nse_research_agent.history import (
 from nse_research_agent.instruments import ingest_instruments
 from nse_research_agent.pipeline import PipelineError, run_pipeline
 from nse_research_agent.redact import redact_text
+from nse_research_agent.session import SessionError, replay_window, run_session
 from nse_research_agent.store import Store
 from nse_research_agent.token import TokenError, require_live_token, token_configured
 
@@ -136,6 +137,37 @@ def cmd_pipeline(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_session(args: argparse.Namespace) -> int:
+    settings = load_settings()
+    store = Store(settings.db_path)
+    try:
+        as_of = date.fromisoformat(args.as_of) if args.as_of else None
+        result = run_session(store, settings, as_of=as_of, resolve=not args.no_resolve)
+    except (PipelineError, SessionError) as exc:
+        return _fail(str(exc), 1)
+    except Exception as exc:
+        return _fail(f"Strategy session failed: {type(exc).__name__}: {exc}", 1)
+    slim = {key: result[key] for key in result if key != "evaluations"}
+    slim["evaluation_count"] = len(result.get("evaluations") or [])
+    _print(slim)
+    return 0
+
+
+def cmd_replay(args: argparse.Namespace) -> int:
+    settings = load_settings()
+    store = Store(settings.db_path)
+    try:
+        start = date.fromisoformat(args.start)
+        through = date.fromisoformat(args.through) if args.through else start
+        result = replay_window(store, settings, start=start, through=through)
+    except (PipelineError, SessionError) as exc:
+        return _fail(str(exc), 1)
+    except Exception as exc:
+        return _fail(f"Replay failed: {type(exc).__name__}: {exc}", 1)
+    _print(result)
+    return 0 if result.get("diff_empty") else 1
+
+
 def cmd_status(_: argparse.Namespace) -> int:
     settings = load_settings()
     store = Store(settings.db_path)
@@ -160,7 +192,7 @@ def cmd_serve(_: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="nse-agent",
-        description="Private NSE research agent. Universe funnel. No order placement.",
+        description="Private NSE research agent. Universe funnel and paper ledger. No order placement.",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -199,7 +231,27 @@ def build_parser() -> argparse.ArgumentParser:
     )
     pipeline.set_defaults(func=cmd_pipeline)
 
-    status = sub.add_parser("status", help="Show stored snapshot, history freshness, and funnel counts.")
+    session = sub.add_parser(
+        "run-session",
+        help="Evaluate S1, S2, silent C2, and B0 on passers. Log every decision. No phone alerts.",
+    )
+    session.add_argument("--as-of", help="Closed session date YYYY-MM-DD. Defaults from stored history.")
+    session.add_argument(
+        "--no-resolve",
+        action="store_true",
+        help="Skip paper fill and outcome updates for this session.",
+    )
+    session.set_defaults(func=cmd_session)
+
+    replay = sub.add_parser(
+        "replay-session",
+        help="Walk a stored fixture or history window, then recompute and diff. No token required.",
+    )
+    replay.add_argument("--from", dest="start", required=True, help="First session YYYY-MM-DD.")
+    replay.add_argument("--through", help="Last session YYYY-MM-DD. Defaults to --from.")
+    replay.set_defaults(func=cmd_replay)
+
+    status = sub.add_parser("status", help="Show stored snapshot, history freshness, funnel counts, and ledger.")
     status.set_defaults(func=cmd_status)
 
     serve = sub.add_parser("serve", help="Run the private FastAPI on localhost.")

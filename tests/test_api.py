@@ -36,3 +36,23 @@ def test_status_after_offline_bootstrap(store: Store, data_dir) -> None:
     assert pipeline["orders"] == "disabled"
     paths = [route.path for route in client.app.routes]
     assert not any("order" in path for path in paths)
+    ledger = client.get("/ledger/latest").json()
+    assert ledger["strategy_run"] is None
+    paper = client.get("/paper/latest").json()
+    assert paper["ideas"] == []
+    assert paper["label"] == "paper-only"
+
+
+def test_ledger_after_session(store: Store, data_dir) -> None:
+    assert main(["offline-bootstrap"]) == 0
+    assert main(["run-session", "--as-of", "2026-12-15"]) == 0
+    client = TestClient(create_app(store))
+    ledger = client.get("/ledger/latest").json()
+    assert ledger["counts"]["alerts_pushed"] == 0
+    assert ledger["counts"]["full_evaluations"] == 41 * 3
+    assert ledger["orders"] == "disabled"
+    assert any(row["decision"] == "NO_TRADE" for row in ledger["evaluations"])
+    paper = client.get("/paper/latest").json()
+    assert paper["label"] == "paper-only"
+    paths = [route.path for route in client.app.routes]
+    assert not any("order" in path for path in paths)
